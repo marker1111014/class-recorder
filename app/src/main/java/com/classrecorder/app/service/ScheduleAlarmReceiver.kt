@@ -1,5 +1,7 @@
 package com.classrecorder.app.service
 
+import kotlinx.coroutines.launch
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -26,6 +28,24 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                     ""
                 }
 
+                // Always guarantee the NEXT upcoming StartSlot alarm is scheduled even if this slot fails.
+                val pendingResult = goAsync()
+                val appContext = context.applicationContext
+                val app = appContext as com.classrecorder.app.ClassRecorderApp
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    try {
+                        AlarmScheduler.scheduleNextUpcomingStartOnly(appContext, app.repository)
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }
+
+                // Dispatch in-process when the armed service is already alive to avoid background
+                // startForegroundService restrictions on Android 14+ / ColorOS.
+                if (ClassRecorderService.triggerStartSlotIfAlive(serviceIntent)) {
+                    return
+                }
+
                 try {
                     ContextCompat.startForegroundService(context, serviceIntent)
                 } catch (_: Exception) {
@@ -40,12 +60,26 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
 
             ACTION_ALARM_STOP_SLOT -> {
                 val periodId = intent.getLongExtra(ClassRecorderService.EXTRA_PERIOD_ID, -1L)
+                if (ClassRecorderService.triggerStopSlotIfAlive(periodId)) {
+                    return
+                }
                 if (ClassRecorderService.isServiceAlive) {
                     val stopIntent = Intent(context, ClassRecorderService::class.java).apply {
                         action = ClassRecorderService.ACTION_ALARM_STOP_SLOT
                         putExtra(ClassRecorderService.EXTRA_PERIOD_ID, periodId)
                     }
                     runCatching { context.startService(stopIntent) }
+                } else {
+                    val pendingResult = goAsync()
+                    val appContext = context.applicationContext
+                    val app = appContext as com.classrecorder.app.ClassRecorderApp
+                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                        try {
+                            AlarmScheduler.scheduleNextUpcomingStartOnly(appContext, app.repository)
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
                 }
             }
         }

@@ -51,63 +51,139 @@ object AlarmScheduler {
         )?.let { alarmManager.cancel(it) }
     }
 
-    suspend fun rescheduleNextAlarm(
+    private val alarmMutex = kotlinx.coroutines.sync.Mutex()
+
+    private fun cancelStartAlarmOnly(context: Context) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val startIntent = Intent(context, ScheduleAlarmReceiver::class.java).apply {
+            action = ScheduleAlarmReceiver.ACTION_ALARM_START_SLOT
+        }
+        PendingIntent.getBroadcast(
+            context,
+            REQUEST_CODE_START,
+            startIntent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        )?.let { alarmManager.cancel(it) }
+    }
+
+    suspend fun scheduleNextUpcomingStartOnly(
         context: Context,
         repository: ClassRecorderRepository,
-        now: ZonedDateTime = ZonedDateTime.now(),
-        afterJustFinishedPeriodId: Long? = null
-    ): NextAlarmTarget? {
-        cancelAll(context)
-        val settings = repository.preferences.getSettings()
-        if (!settings.scheduleEnabled) return null
+        now: ZonedDateTime = ZonedDateTime.now()
+    ): ScheduledSlotInstance? {
+        alarmMutex.lock()
+        try {
+            val settings = repository.preferences.getSettings()
+            if (!settings.scheduleEnabled) {
+                cancelStartAlarmOnly(context)
+                return null
+            }
 
-        val periods = repository.getPeriods()
-        val slots = repository.getTimetableSlots()
-        val skippedKeys = repository.getSkippedKeysFrom(LocalDate.now().toString())
-        val zoneId = ZoneId.systemDefault()
-
-        var target = ScheduleCalculator.computeNextAlarmTarget(
-            now = now,
-            periods = periods,
-            timetableSlots = slots,
-            skippedKeys = skippedKeys,
-            startBufferSeconds = settings.startBufferSeconds,
-            endBufferSeconds = settings.endBufferSeconds,
-            zoneId = zoneId
-        )
-
-        // If user manually stopped an active slot early, don't immediately stop or re-trigger the same slot.
-        if (afterJustFinishedPeriodId != null &&
-            target is NextAlarmTarget.StopSlot &&
-            target.instance.period.id == afterJustFinishedPeriodId
-        ) {
-            val next = ScheduleCalculator.findNextUpcomingSlot(
+            val periods = repository.getPeriods()
+            val slots = repository.getTimetableSlots()
+            val skippedKeys = repository.getSkippedKeysFrom(LocalDate.now().toString())
+            val nextStart = ScheduleCalculator.findNextUpcomingSlot(
                 now = now,
                 periods = periods,
                 timetableSlots = slots,
                 skippedKeys = skippedKeys,
                 startBufferSeconds = settings.startBufferSeconds,
                 endBufferSeconds = settings.endBufferSeconds,
-                zoneId = zoneId
+                zoneId = ZoneId.systemDefault()
             )
-            target = next?.let { NextAlarmTarget.StartSlot(it) }
+            if (nextStart == null) {
+                cancelStartAlarmOnly(context)
+                return null
+            }
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val triggerAtMs = nextStart.effectiveStart.toInstant().toEpochMilli()
+            val pi = buildStartPendingIntent(context, nextStart)
+            alarmManager.cancel(pi)
+            scheduleStartAlarmClockOrFallback(context, alarmManager, triggerAtMs, pi)
+            return nextStart
+        } finally {
+            alarmMutex.unlock()
         }
+    }
 
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        when (target) {
-            is NextAlarmTarget.StartSlot -> {
-                val triggerAtMs = target.instance.effectiveStart.toInstant().toEpochMilli()
-                val pi = buildStartPendingIntent(context, target.instance)
+    suspend fun rescheduleNextAlarm(
+        context: Context,
+        repository: ClassRecorderRepository,
+        now: ZonedDateTime = ZonedDateTime.now(),
+        afterJustFinishedPeriodId: Long? = null,
+        hasActiveRecording: Boolean? = null
+    ): NextAlarmTarget? {
+        alarmMutex.lock()
+        try {
+            cancelAll(context)
+            val settings = repository.preferences.getSettings()
+            if (!settings.scheduleEnabled) return null
+
+            val periods = repository.getPeriods()
+            val slots = repository.getTimetableSlots()
+            val skippedKeys = repository.getSkippedKeysFrom(LocalDate.now().toString())
+            val zoneId = ZoneId.systemDefault()
+            val activeRecording = hasActiveRecording ?: ClassRecorderService.isActivelyRecordingScheduledSlot()
+
+            val plan = ScheduleCalculator.computeAlarmPlan(
+                now = now,
+                periods = periods,
+                timetableSlots = slots,
+                skippedKeys = skippedKeys,
+                startBufferSeconds = settings.startBufferSeconds,
+                endBufferSeconds = settings.endBufferSeconds,
+                zoneId = zoneId,
+                afterJustFinishedPeriodId = afterJustFinishedPeriodId,
+                hasActiveRecording = activeRecording
+            )
+
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+
+            plan.nextStart?.let { nextStart ->
+                val triggerAtMs = nextStart.effectiveStart.toInstant().toEpochMilli()
+                val pi = buildStartPendingIntent(context, nextStart)
+                scheduleStartAlarmClockOrFallback(context, alarmManager, triggerAtMs, pi)
+            }
+
+            plan.activeStop?.let { activeStop ->
+                val triggerAtMs = activeStop.effectiveEnd.toInstant().toEpochMilli()
+                val pi = buildStopPendingIntent(context, activeStop)
                 scheduleExactOrFallback(context, alarmManager, triggerAtMs, pi)
             }
-            is NextAlarmTarget.StopSlot -> {
-                val triggerAtMs = target.instance.effectiveEnd.toInstant().toEpochMilli()
-                val pi = buildStopPendingIntent(context, target.instance)
-                scheduleExactOrFallback(context, alarmManager, triggerAtMs, pi)
-            }
-            null -> Unit
+
+            return plan.displayTarget
+        } finally {
+            alarmMutex.unlock()
         }
-        return target
+    }
+
+    @SuppressLint("ScheduleExactAlarm", "MissingPermission")
+    private fun scheduleStartAlarmClockOrFallback(
+        context: Context,
+        alarmManager: AlarmManager,
+        triggerAtMs: Long,
+        operation: PendingIntent
+    ) {
+        val safeTrigger = triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 500L)
+        if (canScheduleExactAlarms(context)) {
+            val showIntent = Intent(context, com.classrecorder.app.MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val showPi = PendingIntent.getActivity(
+                context,
+                901,
+                showIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            runCatching {
+                alarmManager.setAlarmClock(
+                    AlarmManager.AlarmClockInfo(safeTrigger, showPi),
+                    operation
+                )
+                return
+            }
+        }
+        scheduleExactOrFallback(context, alarmManager, safeTrigger, operation)
     }
 
     @SuppressLint("ScheduleExactAlarm", "MissingPermission")
@@ -117,10 +193,11 @@ object AlarmScheduler {
         triggerAtMs: Long,
         pendingIntent: PendingIntent
     ) {
+        val safeTrigger = triggerAtMs.coerceAtLeast(System.currentTimeMillis() + 500L)
         if (canScheduleExactAlarms(context)) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pendingIntent)
         } else {
-            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pendingIntent)
+            alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pendingIntent)
         }
     }
 

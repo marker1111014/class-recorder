@@ -77,6 +77,11 @@ fun PermissionChecklistCard(
                 actionLabel = "設定",
                 onAction = onOpenBatteryOptimizationSettings
             )
+            Text(
+                text = "OPPO／小米等機型請於系統「應用程式資訊 → 耗電管理」開啟「允許背景活動」",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }

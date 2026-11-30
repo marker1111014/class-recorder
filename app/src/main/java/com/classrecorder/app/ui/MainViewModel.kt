@@ -548,6 +548,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateKeepMicWarmBetweenClasses(keep: Boolean) {
+        viewModelScope.launch {
+            repository.updateKeepMicWarmBetweenClasses(keep)
+            if (ClassRecorderService.isServiceAlive) {
+                ClassRecorderService.refreshScheduleIfRunning(getApplication())
+            }
+        }
+    }
+
     fun updateShowWeekends(show: Boolean) {
         viewModelScope.launch {
             repository.updateShowWeekends(show)

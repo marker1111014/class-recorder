@@ -325,6 +325,7 @@ private fun ClassRecorderRoot(
                     onUpdateBuffers = { s, e -> viewModel.updateBuffers(s, e) },
                     onToggleShowWeekends = { viewModel.updateShowWeekends(it) },
                     onToggleKeepArmedOvernight = { viewModel.updateKeepArmedOvernight(it) },
+                    onToggleKeepMicWarmBetweenClasses = { viewModel.updateKeepMicWarmBetweenClasses(it) },
                     onUpdatePromptTemplate = { viewModel.updatePromptTemplate(it) },
                     modifier = mod
                 )

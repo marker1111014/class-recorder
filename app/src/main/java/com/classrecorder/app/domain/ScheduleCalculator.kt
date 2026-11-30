@@ -28,6 +28,12 @@ sealed class NextAlarmTarget {
     data class StopSlot(val instance: ScheduledSlotInstance) : NextAlarmTarget()
 }
 
+data class AlarmSchedulePlan(
+    val nextStart: ScheduledSlotInstance?,
+    val activeStop: ScheduledSlotInstance?,
+    val displayTarget: NextAlarmTarget?
+)
+
 object ScheduleCalculator {
 
     fun validatePeriodTime(startMinuteOfDay: Int, endMinuteOfDay: Int): String? {
@@ -159,5 +165,50 @@ object ScheduleCalculator {
             zoneId = zoneId
         )
         return upcoming?.let { NextAlarmTarget.StartSlot(it) }
+    }
+
+    fun computeAlarmPlan(
+        now: ZonedDateTime,
+        periods: List<PeriodDefinitionEntity>,
+        timetableSlots: List<TimetableSlotEntity>,
+        skippedKeys: Set<String>,
+        startBufferSeconds: Int = 0,
+        endBufferSeconds: Int = 0,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+        afterJustFinishedPeriodId: Long? = null,
+        hasActiveRecording: Boolean = false
+    ): AlarmSchedulePlan {
+        val todaySlots = getSlotsForDate(
+            date = now.toLocalDate(),
+            periods = periods,
+            timetableSlots = timetableSlots,
+            skippedKeys = skippedKeys,
+            startBufferSeconds = startBufferSeconds,
+            endBufferSeconds = endBufferSeconds,
+            zoneId = zoneId
+        )
+        val activeSlot = findActiveSlot(now, todaySlots)
+            ?.takeIf { afterJustFinishedPeriodId == null || it.period.id != afterJustFinishedPeriodId }
+
+        val activeStop = if (hasActiveRecording && activeSlot != null) activeSlot else null
+        val nextStart = findNextUpcomingSlot(
+            now = now,
+            periods = periods,
+            timetableSlots = timetableSlots,
+            skippedKeys = skippedKeys,
+            startBufferSeconds = startBufferSeconds,
+            endBufferSeconds = endBufferSeconds,
+            zoneId = zoneId
+        )
+        val displayTarget = when {
+            activeStop != null -> NextAlarmTarget.StopSlot(activeStop)
+            nextStart != null -> NextAlarmTarget.StartSlot(nextStart)
+            else -> null
+        }
+        return AlarmSchedulePlan(
+            nextStart = nextStart,
+            activeStop = activeStop,
+            displayTarget = displayTarget
+        )
     }
 }

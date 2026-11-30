@@ -33,6 +33,7 @@ enum class AudioQualityPreset(
 data class UserSettings(
     val scheduleEnabled: Boolean = true,
     val keepArmedOvernight: Boolean = false,
+    val keepMicWarmBetweenClasses: Boolean = true,
     val showWeekends: Boolean = false,
     val audioQuality: AudioQualityPreset = AudioQualityPreset.STANDARD,
     val startBufferSeconds: Int = 0,
@@ -54,6 +55,7 @@ class AppPreferences(private val context: Context) {
     private object Keys {
         val SCHEDULE_ENABLED = booleanPreferencesKey("schedule_enabled")
         val KEEP_ARMED_OVERNIGHT = booleanPreferencesKey("keep_armed_overnight")
+        val KEEP_MIC_WARM_BETWEEN_CLASSES = booleanPreferencesKey("keep_mic_warm_between_classes")
         val SHOW_WEEKENDS = booleanPreferencesKey("show_weekends")
         val AUDIO_QUALITY = stringPreferencesKey("audio_quality")
         val START_BUFFER_SEC = intPreferencesKey("start_buffer_sec")
@@ -66,6 +68,7 @@ class AppPreferences(private val context: Context) {
         UserSettings(
             scheduleEnabled = prefs[Keys.SCHEDULE_ENABLED] ?: true,
             keepArmedOvernight = prefs[Keys.KEEP_ARMED_OVERNIGHT] ?: false,
+            keepMicWarmBetweenClasses = prefs[Keys.KEEP_MIC_WARM_BETWEEN_CLASSES] ?: true,
             showWeekends = prefs[Keys.SHOW_WEEKENDS] ?: false,
             audioQuality = AudioQualityPreset.fromName(prefs[Keys.AUDIO_QUALITY]),
             startBufferSeconds = prefs[Keys.START_BUFFER_SEC] ?: 0,
@@ -90,6 +93,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setKeepArmedOvernight(keep: Boolean) {
         context.dataStore.edit { it[Keys.KEEP_ARMED_OVERNIGHT] = keep }
+    }
+
+    suspend fun setKeepMicWarmBetweenClasses(keep: Boolean) {
+        context.dataStore.edit { it[Keys.KEEP_MIC_WARM_BETWEEN_CLASSES] = keep }
     }
 
     suspend fun setShowWeekends(show: Boolean) {

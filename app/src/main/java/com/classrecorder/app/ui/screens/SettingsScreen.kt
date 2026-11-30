@@ -54,6 +54,7 @@ fun SettingsScreen(
     onUpdateBuffers: (startSec: Int, endSec: Int) -> Unit,
     onToggleShowWeekends: (Boolean) -> Unit,
     onToggleKeepArmedOvernight: (Boolean) -> Unit,
+    onToggleKeepMicWarmBetweenClasses: (Boolean) -> Unit,
     onUpdatePromptTemplate: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -181,6 +182,25 @@ fun SettingsScreen(
                         Switch(
                             checked = uiState.settings.showWeekends,
                             onCheckedChange = onToggleShowWeekends
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("課間維持麥克風待機", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                "避免系統鎖定背景重啟麥克風；下課期間不寫入檔案",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = uiState.settings.keepMicWarmBetweenClasses,
+                            onCheckedChange = onToggleKeepMicWarmBetweenClasses
                         )
                     }
 

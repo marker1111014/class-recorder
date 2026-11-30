@@ -13,9 +13,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.classrecorder.app.ClassRecorderApp
-import com.classrecorder.app.audio.AudioRecorderEngine
+import com.classrecorder.app.audio.ContinuousAudioEngine
 import com.classrecorder.app.data.db.RecordingEntity
 import com.classrecorder.app.data.db.RecordingStatus
+import com.classrecorder.app.data.prefs.UserSettings
 import com.classrecorder.app.data.repository.ClassRecorderRepository
 import com.classrecorder.app.domain.FilenameHelper
 import com.classrecorder.app.domain.NextAlarmTarget
@@ -60,24 +61,61 @@ data class RecorderServiceState(
 class ClassRecorderService : LifecycleService() {
 
     private lateinit var repository: ClassRecorderRepository
-    private lateinit var recorderEngine: AudioRecorderEngine
+    private lateinit var recorderEngine: ContinuousAudioEngine
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var armedWakeLock: PowerManager.WakeLock? = null
     private var tickerJob: Job? = null
+    private var armedWatcherJob: Job? = null
     private var activeEntity: RecordingEntity? = null
     private var scheduledEndEpochMs: Long? = null
     private var isInForeground: Boolean = false
     private var isStopping: Boolean = false
+    private val autoHandledSlotKeys = mutableSetOf<String>()
 
     private var accumulatedRecordMs: Long = 0L
     private var lastResumedAtMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         isServiceAlive = true
         val app = application as ClassRecorderApp
         repository = app.repository
-        recorderEngine = AudioRecorderEngine(this)
+        recorderEngine = ContinuousAudioEngine(this) { errorMsg ->
+            handleAudioStreamError(errorMsg)
+        }
+    }
+
+    private fun slotKey(dateIso: String, periodId: Long): String = "$dateIso:$periodId"
+
+    private fun handleAudioStreamError(errorMsg: String) {
+        lifecycleScope.launch {
+            _serviceState.update { it.copy(lastMessage = "麥克風警告：$errorMsg") }
+            val entity = activeEntity
+            if (entity != null && !isStopping) {
+                finalizeCurrentRecording(markCompleted = false)
+                val retryIntent = Intent(this@ClassRecorderService, ClassRecorderService::class.java).apply {
+                    action = ACTION_ARM_SCHEDULE
+                    putExtra(EXTRA_AUTO_START_ACTIVE_SLOT, true)
+                }
+                val rangeText = if (entity.scheduledStartMinute != null && entity.scheduledEndMinute != null) {
+                    "${FilenameHelper.formatMinuteOfDay(entity.scheduledStartMinute)}~" +
+                        FilenameHelper.formatMinuteOfDay(entity.scheduledEndMinute)
+                } else {
+                    ""
+                }
+                NotificationHelper.showRecordingErrorNotification(
+                    context = this@ClassRecorderService,
+                    title = entity.courseName.ifBlank { entity.periodName },
+                    timeRange = rangeText,
+                    reason = errorMsg,
+                    retryIntent = retryIntent
+                )
+                val nextSummary = refreshNextAlarmSummary(hasActiveRecording = false)
+                transitionToArmedNotification(nextSummary)
+            }
+        }
     }
 
     override fun onBind(intent: Intent): IBinder? {
@@ -143,9 +181,11 @@ class ClassRecorderService : LifecycleService() {
             return
         }
 
-        if (recorderEngine.isRecordingActive) {
+        if (recorderEngine.isSegmentActive) {
             lifecycleScope.launch {
-                val nextSummary = refreshNextAlarmSummary()
+                val nextSummary = refreshNextAlarmSummary(
+                    hasActiveRecording = activeEntity?.periodId != null
+                )
                 _serviceState.update { it.copy(nextSlotSummary = nextSummary) }
             }
             return
@@ -162,6 +202,10 @@ class ClassRecorderService : LifecycleService() {
             repository.updateSettingsScheduleEnabled(true)
             val now = ZonedDateTime.now()
             val settings = repository.preferences.getSettings()
+            if (settings.keepMicWarmBetweenClasses) {
+                // Attempt opening while activity/service is newly foregrounded
+                recorderEngine.ensureMicStreamOpen(settings.audioQuality)
+            }
             val periods = repository.getPeriods()
             val slots = repository.getTimetableSlots()
             val skipped = repository.getSkippedKeysFrom(LocalDate.now().toString())
@@ -216,7 +260,17 @@ class ClassRecorderService : LifecycleService() {
             isPaused = false
         )
 
+        val slotDateIso = intent.getStringExtra(EXTRA_DATE_ISO)
+        val slotPeriodId = intent.getLongExtra(EXTRA_PERIOD_ID, -1L)
+        if (!slotDateIso.isNullOrBlank() && slotPeriodId > 0L) {
+            autoHandledSlotKeys.add(slotKey(slotDateIso, slotPeriodId))
+        }
+
         if (!isInForeground && !ensureForegroundWithMic(notif)) {
+            val appCtx = applicationContext
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                AlarmScheduler.scheduleNextUpcomingStartOnly(appCtx, repository)
+            }
             NotificationHelper.showManualStartPromptNotification(
                 context = this,
                 startServiceIntent = intent,
@@ -352,12 +406,26 @@ class ClassRecorderService : LifecycleService() {
         val outputFile = FilenameHelper.resolveUniqueFile(dir, desiredName)
 
         val startResult = withContext(Dispatchers.IO) {
-            recorderEngine.start(outputFile, settings.audioQuality)
+            recorderEngine.startSegment(outputFile, settings.audioQuality)
         }
         if (startResult.isFailure) {
             val err = startResult.exceptionOrNull()?.localizedMessage ?: "麥克風目前被佔用"
+            activeEntity = null
+            scheduledEndEpochMs = null
+            releaseWakeLock()
             _serviceState.update { it.copy(lastMessage = "錄音啟動失敗：$err") }
-            val nextSummary = refreshNextAlarmSummary()
+            val retryIntent = Intent(this, ClassRecorderService::class.java).apply {
+                action = ACTION_ARM_SCHEDULE
+                putExtra(EXTRA_AUTO_START_ACTIVE_SLOT, true)
+            }
+            NotificationHelper.showRecordingErrorNotification(
+                context = this,
+                title = outputFile.nameWithoutExtension,
+                timeRange = "",
+                reason = err,
+                retryIntent = retryIntent
+            )
+            val nextSummary = refreshNextAlarmSummary(hasActiveRecording = false)
             if (settings.scheduleEnabled) {
                 transitionToArmedNotification(nextSummary)
             } else {
@@ -471,12 +539,30 @@ class ClassRecorderService : LifecycleService() {
 
     private fun handleStopRecording(fromAlarm: Boolean, targetPeriodId: Long?) {
         val activeSnapshot = activeEntity ?: run {
-            if (!fromAlarm) {
-                lifecycleScope.launch {
-                    val settings = repository.preferences.getSettings()
-                    if (!settings.scheduleEnabled) {
+            lifecycleScope.launch {
+                val settings = repository.preferences.getSettings()
+                if (settings.scheduleEnabled) {
+                    val now = ZonedDateTime.now()
+                    val periods = repository.getPeriods()
+                    val slots = repository.getTimetableSlots()
+                    val skipped = repository.getSkippedKeysFrom(LocalDate.now().toString())
+                    val todaySlots = ScheduleCalculator.getSlotsForDate(
+                        date = now.toLocalDate(),
+                        periods = periods,
+                        timetableSlots = slots,
+                        skippedKeys = skipped,
+                        startBufferSeconds = settings.startBufferSeconds,
+                        endBufferSeconds = settings.endBufferSeconds
+                    )
+                    val hasMoreToday = ScheduleCalculator.hasRemainingSlotsToday(now, todaySlots)
+                    val nextSummary = refreshNextAlarmSummary(hasActiveRecording = false)
+                    if (hasMoreToday || settings.keepArmedOvernight) {
+                        transitionToArmedNotification(nextSummary)
+                    } else {
                         stopForegroundAndSelf()
                     }
+                } else {
+                    stopForegroundAndSelf()
                 }
             }
             return
@@ -645,10 +731,17 @@ class ClassRecorderService : LifecycleService() {
         activeEntity = null
         scheduledEndEpochMs = null
         accumulatedRecordMs = 0L
+        _serviceState.update {
+            it.copy(
+                activePeriodId = null,
+                activeRecordingId = null,
+                normalizedAmplitude = 0f
+            )
+        }
 
         try {
             val file: File? = withContext(Dispatchers.IO) {
-                recorderEngine.stop()
+                recorderEngine.stopSegment()
             }
             releaseWakeLock()
 
@@ -681,8 +774,13 @@ class ClassRecorderService : LifecycleService() {
         }
     }
 
-    private suspend fun refreshNextAlarmSummary(): String {
-        val target = AlarmScheduler.rescheduleNextAlarm(this, repository)
+    private suspend fun refreshNextAlarmSummary(hasActiveRecording: Boolean? = null): String {
+        val target = AlarmScheduler.rescheduleNextAlarm(
+            context = this,
+            repository = repository,
+            hasActiveRecording = hasActiveRecording
+        )
+        syncArmedStandbyResourcesAsync()
         return target?.let { formatAlarmTargetText(it) } ?: "目前無即將開始的課堂排程"
     }
 
@@ -707,12 +805,120 @@ class ClassRecorderService : LifecycleService() {
             phase = RecorderPhase.ARMED,
             nextSlotSummary = nextSlotSummary
         )
+        val notifText = if (recorderEngine.isMicStreamOpen) {
+            "課間待機中（不錄檔）｜$nextSlotSummary"
+        } else {
+            nextSlotSummary
+        }
         ensureForegroundWithMic(
-            NotificationHelper.buildArmedNotification(this, nextSlotSummary)
+            NotificationHelper.buildArmedNotification(this, notifText)
         )
+        syncArmedStandbyResourcesAsync()
+    }
+
+    private fun syncArmedStandbyResourcesAsync() {
+        lifecycleScope.launch {
+            syncArmedStandbyResources()
+        }
+    }
+
+    private suspend fun syncArmedStandbyResources() {
+        val now = ZonedDateTime.now()
+        val todayPrefix = "${now.toLocalDate()}:"
+        autoHandledSlotKeys.removeAll { !it.startsWith(todayPrefix) }
+
+        val settings = repository.preferences.getSettings()
+        val periods = repository.getPeriods()
+        val slots = repository.getTimetableSlots()
+        val skipped = repository.getSkippedKeysFrom(now.toLocalDate().toString())
+        val todaySlots = ScheduleCalculator.getSlotsForDate(
+            date = now.toLocalDate(),
+            periods = periods,
+            timetableSlots = slots,
+            skippedKeys = skipped,
+            startBufferSeconds = settings.startBufferSeconds,
+            endBufferSeconds = settings.endBufferSeconds
+        )
+        val remainingToday = todaySlots.filter { !it.isSkipped && it.effectiveEnd.isAfter(now) }
+        val hasMoreToday = remainingToday.isNotEmpty()
+        val servicePhase = _serviceState.value.phase
+
+        if (settings.scheduleEnabled && hasMoreToday && servicePhase != RecorderPhase.IDLE) {
+            val lastEndMs = remainingToday.maxOf { it.effectiveEnd.toInstant().toEpochMilli() }
+            val holdMs = (lastEndMs + 5 * 60_000L - System.currentTimeMillis())
+                .coerceIn(60_000L, 14 * 3_600_000L)
+            acquireArmedWakeLock(holdMs)
+            ensureArmedWatcherRunning()
+
+            if (!recorderEngine.isSegmentActive) {
+                if (settings.keepMicWarmBetweenClasses) {
+                    recorderEngine.ensureMicStreamOpen(settings.audioQuality)
+                } else {
+                    recorderEngine.closeMicStream()
+                }
+                if (_serviceState.value.phase == RecorderPhase.ARMED) {
+                    val summary = _serviceState.value.nextSlotSummary
+                    val notifText = if (recorderEngine.isMicStreamOpen) {
+                        "課間待機中（不錄檔）｜$summary"
+                    } else {
+                        summary
+                    }
+                    ensureForegroundWithMic(NotificationHelper.buildArmedNotification(this, notifText))
+                }
+            }
+        } else {
+            armedWatcherJob?.cancel()
+            armedWatcherJob = null
+            releaseArmedWakeLock()
+            if (!recorderEngine.isSegmentActive) {
+                recorderEngine.closeMicStream()
+            }
+        }
+    }
+
+    private fun ensureArmedWatcherRunning() {
+        if (armedWatcherJob?.isActive == true) return
+        armedWatcherJob = lifecycleScope.launch {
+            while (true) {
+                delay(15_000L)
+                val state = _serviceState.value
+                if (state.phase != RecorderPhase.ARMED || recorderEngine.isSegmentActive || isStopping) {
+                    continue
+                }
+                val settings = repository.preferences.getSettings()
+                if (!settings.scheduleEnabled) continue
+
+                val now = ZonedDateTime.now()
+                val periods = repository.getPeriods()
+                val slots = repository.getTimetableSlots()
+                val skipped = repository.getSkippedKeysFrom(now.toLocalDate().toString())
+                val todaySlots = ScheduleCalculator.getSlotsForDate(
+                    date = now.toLocalDate(),
+                    periods = periods,
+                    timetableSlots = slots,
+                    skippedKeys = skipped,
+                    startBufferSeconds = settings.startBufferSeconds,
+                    endBufferSeconds = settings.endBufferSeconds
+                )
+                val active = ScheduleCalculator.findActiveSlot(now, todaySlots) ?: continue
+                // Give AlarmManager a 2-second grace window to trigger normally first
+                if (now.isBefore(active.effectiveStart.plusSeconds(2))) continue
+
+                val key = slotKey(active.dateIso, active.period.id)
+                if (key in autoHandledSlotKeys) continue
+
+                autoHandledSlotKeys.add(key)
+                handleStartSlot(buildStartSlotIntent(this@ClassRecorderService, active))
+            }
+        }
     }
 
     private fun stopForegroundAndSelf() {
+        armedWatcherJob?.cancel()
+        armedWatcherJob = null
+        releaseWakeLock()
+        releaseArmedWakeLock()
+        recorderEngine.closeMicStreamSync()
         isInForeground = false
         _serviceState.value = RecorderServiceState(phase = RecorderPhase.IDLE)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -737,13 +943,35 @@ class ClassRecorderService : LifecycleService() {
         wakeLock = null
     }
 
+    private fun acquireArmedWakeLock(timeoutMs: Long) {
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        val existing = armedWakeLock
+        if (existing != null && existing.isHeld) {
+            existing.acquire(timeoutMs.coerceAtLeast(60_000L))
+            return
+        }
+        armedWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClassRecorder:ArmedStandby").apply {
+            setReferenceCounted(false)
+            acquire(timeoutMs.coerceAtLeast(60_000L))
+        }
+    }
+
+    private fun releaseArmedWakeLock() {
+        armedWakeLock?.let { wl ->
+            runCatching {
+                if (wl.isHeld) wl.release()
+            }
+        }
+        armedWakeLock = null
+    }
+
     override fun onDestroy() {
+        armedWatcherJob?.cancel()
         tickerJob?.cancel()
-        if (recorderEngine.isRecordingActive) {
+        if (recorderEngine.isSegmentActive) {
             val entity = activeEntity
-            val file = recorderEngine.stop()
+            val file = recorderEngine.stopSegmentSync()
             if (entity != null && file != null && file.exists() && file.length() > 512L) {
-                // Best-effort cleanup will also run via recoverDanglingRecordings on next app open
                 runCatching {
                     val elapsed = (System.currentTimeMillis() - entity.actualStartEpochMs).coerceAtLeast(0L)
                     kotlinx.coroutines.runBlocking(Dispatchers.IO) {
@@ -759,8 +987,13 @@ class ClassRecorderService : LifecycleService() {
                 }
             }
         }
+        recorderEngine.closeMicStreamSync()
         releaseWakeLock()
+        releaseArmedWakeLock()
         isInForeground = false
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         isServiceAlive = false
         _serviceState.value = RecorderServiceState(phase = RecorderPhase.IDLE)
         super.onDestroy()
@@ -788,11 +1021,52 @@ class ClassRecorderService : LifecycleService() {
         const val EXTRA_END_EPOCH_MS = "extra_end_epoch_ms"
 
         @Volatile
+        private var activeInstance: ClassRecorderService? = null
+
+        @Volatile
         var isServiceAlive: Boolean = false
             private set
 
         private val _serviceState = MutableStateFlow(RecorderServiceState())
         val serviceState: StateFlow<RecorderServiceState> = _serviceState.asStateFlow()
+
+        fun isActivelyRecordingScheduledSlot(): Boolean {
+            val instance = activeInstance ?: return false
+            return isServiceAlive && instance.recorderEngine.isSegmentActive && instance.activeEntity?.periodId != null
+        }
+
+        fun triggerStartSlotIfAlive(intent: Intent): Boolean {
+            val instance = activeInstance ?: return false
+            if (!isServiceAlive) return false
+            val copy = Intent(intent).apply {
+                action = ACTION_START_SLOT
+            }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                instance.handleStartSlot(copy)
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    activeInstance?.takeIf { isServiceAlive }?.handleStartSlot(copy)
+                }
+            }
+            return true
+        }
+
+        fun triggerStopSlotIfAlive(periodId: Long): Boolean {
+            val instance = activeInstance ?: return false
+            if (!isServiceAlive) return false
+            val targetId = periodId.takeIf { it > 0L }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                instance.handleStopRecording(fromAlarm = true, targetPeriodId = targetId)
+            } else {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    activeInstance?.takeIf { isServiceAlive }?.handleStopRecording(
+                        fromAlarm = true,
+                        targetPeriodId = targetId
+                    )
+                }
+            }
+            return true
+        }
 
         fun armSchedule(context: Context, autoStartActiveSlot: Boolean = true) {
             val intent = Intent(context, ClassRecorderService::class.java).apply {
@@ -810,8 +1084,8 @@ class ClassRecorderService : LifecycleService() {
             ContextCompat.startForegroundService(context, intent)
         }
 
-        fun startSlotFromUi(context: Context, instance: ScheduledSlotInstance) {
-            val intent = Intent(context, ClassRecorderService::class.java).apply {
+        private fun buildStartSlotIntent(context: Context, instance: ScheduledSlotInstance): Intent {
+            return Intent(context, ClassRecorderService::class.java).apply {
                 action = ACTION_START_SLOT
                 putExtra(EXTRA_DATE_ISO, instance.dateIso)
                 putExtra(EXTRA_DAY_OF_WEEK, instance.date.dayOfWeek.value)
@@ -823,7 +1097,10 @@ class ClassRecorderService : LifecycleService() {
                 putExtra(EXTRA_END_MINUTE, instance.period.endMinuteOfDay)
                 putExtra(EXTRA_END_EPOCH_MS, instance.effectiveEnd.toInstant().toEpochMilli())
             }
-            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startSlotFromUi(context: Context, instance: ScheduledSlotInstance) {
+            ContextCompat.startForegroundService(context, buildStartSlotIntent(context, instance))
         }
 
         fun togglePauseResume(context: Context) {

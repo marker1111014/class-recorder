@@ -25,6 +25,7 @@ object NotificationHelper {
     const val NOTIFICATION_ID_FOREGROUND = 1001
     const val NOTIFICATION_ID_START_PROMPT = 1002
     const val NOTIFICATION_ID_AFTER_SCHOOL = 1003
+    const val NOTIFICATION_ID_ERROR = 1004
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -43,7 +44,7 @@ object NotificationHelper {
             "上課與放學提醒",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "當系統限制背景啟動麥克風時提示一鍵開錄，以及放學後提醒整理今日總結"
+            description = "當系統限制背景啟動麥克風或開錄失敗時提醒重試，以及放學後提醒整理今日總結"
         }
 
         manager.createNotificationChannel(serviceChannel)
@@ -63,6 +64,47 @@ object NotificationHelper {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+    }
+
+    fun showRecordingErrorNotification(
+        context: Context,
+        title: String,
+        timeRange: String,
+        reason: String,
+        retryIntent: Intent
+    ) {
+        ensureChannels(context)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val retryPi = PendingIntent.getForegroundService(
+            context,
+            207,
+            retryIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openAppPi = mainActivityPendingIntent(context)
+        val body = listOf(timeRange, reason).filter { it.isNotBlank() }.joinToString(" · ")
+        val notification = NotificationCompat.Builder(context, CHANNEL_SCHEDULE_ALERTS)
+            .setSmallIcon(R.drawable.ic_mic_notification)
+            .setContentTitle("自動開錄失敗：$title")
+            .setContentText(body.ifBlank { "請檢查麥克風或電池權限，點選立即重試" })
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("${body.ifBlank { "無法自動啟動錄音" }}\n點選按鈕立即重試，或開啟 App 查看狀態。")
+            )
+            .setContentIntent(openAppPi)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .addAction(R.drawable.ic_mic_notification, "立即重試", retryPi)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID_ERROR, notification)
     }
 
     fun buildArmedNotification(context: Context, nextSlotDescription: String): Notification {

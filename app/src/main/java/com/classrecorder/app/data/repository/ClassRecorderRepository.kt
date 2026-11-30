@@ -393,6 +393,7 @@ class ClassRecorderRepository(
 
     suspend fun updateSettingsScheduleEnabled(enabled: Boolean) = preferences.setScheduleEnabled(enabled)
     suspend fun updateKeepArmedOvernight(keep: Boolean) = preferences.setKeepArmedOvernight(keep)
+    suspend fun updateKeepMicWarmBetweenClasses(keep: Boolean) = preferences.setKeepMicWarmBetweenClasses(keep)
     suspend fun updateShowWeekends(show: Boolean) = preferences.setShowWeekends(show)
     suspend fun updateAudioQuality(preset: AudioQualityPreset) = preferences.setAudioQuality(preset)
     suspend fun updateBuffers(startSec: Int, endSec: Int) = preferences.setBuffers(startSec, endSec)

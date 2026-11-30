@@ -203,4 +203,66 @@ class ScheduleCalculatorTest {
         assertEquals(9L, (active9 as NextAlarmTarget.StopSlot).instance.period.id)
         assertEquals("16:50~17:40", active9.instance.timeRangeText)
     }
+
+    @Test
+    fun computeAlarmPlan_schedulesNextStartEvenWhenCurrentSlotActiveOrFailed() {
+        val defaults = com.classrecorder.app.data.db.AppDatabase.DEFAULT_UNIVERSITY_PERIODS
+            .map { it.copy(id = it.orderIndex.toLong()) }
+        val mon = LocalDate.of(2026, 11, 30) // Monday (dayOfWeek = 1)
+        val monSlots = listOf(
+            TimetableSlotEntity(id = 1, dayOfWeek = 1, periodId = 1L, enabled = true, courseName = "健康與照護"),
+            TimetableSlotEntity(id = 2, dayOfWeek = 1, periodId = 2L, enabled = true, courseName = "基礎電路學"),
+            TimetableSlotEntity(id = 3, dayOfWeek = 1, periodId = 3L, enabled = true, courseName = "基礎電路學"),
+            TimetableSlotEntity(id = 4, dayOfWeek = 1, periodId = 6L, enabled = true, courseName = "應用實務專題")
+        )
+
+        // Scenario A: 08:14 actively recording P1 -> must schedule BOTH Stop(P1 @ 09:00) AND Start(P2 @ 09:10)
+        val t0814 = ZonedDateTime.of(mon, LocalTime.of(8, 14), zone)
+        val planRecordingP1 = ScheduleCalculator.computeAlarmPlan(
+            now = t0814,
+            periods = defaults,
+            timetableSlots = monSlots,
+            skippedKeys = emptySet(),
+            zoneId = zone,
+            hasActiveRecording = true
+        )
+        assertNotNull(planRecordingP1.activeStop)
+        assertEquals(1L, planRecordingP1.activeStop!!.period.id)
+        assertNotNull(planRecordingP1.nextStart)
+        assertEquals(2L, planRecordingP1.nextStart!!.period.id)
+        assertTrue(planRecordingP1.displayTarget is NextAlarmTarget.StopSlot)
+
+        // Scenario B: 09:10 P2 failed to open mic (hasActiveRecording = false)
+        // Must NOT schedule Stop(P2); MUST still schedule Start(P3 @ 10:10) and display StartSlot(P3)
+        val t0910 = ZonedDateTime.of(mon, LocalTime.of(9, 10, 0), zone)
+        val planFailedP2 = ScheduleCalculator.computeAlarmPlan(
+            now = t0910,
+            periods = defaults,
+            timetableSlots = monSlots,
+            skippedKeys = emptySet(),
+            zoneId = zone,
+            hasActiveRecording = false
+        )
+        assertNull(planFailedP2.activeStop)
+        assertNotNull(planFailedP2.nextStart)
+        assertEquals(3L, planFailedP2.nextStart!!.period.id)
+        assertTrue(planFailedP2.displayTarget is NextAlarmTarget.StartSlot)
+        assertEquals(3L, (planFailedP2.displayTarget as NextAlarmTarget.StartSlot).instance.period.id)
+
+        // Scenario C: 10:30 user manually stopped P3 early (hasActiveRecording = true, afterJustFinished = 3L)
+        // Must skip Stop(P3) and point to Start(P6 @ 13:50)
+        val t1030 = ZonedDateTime.of(mon, LocalTime.of(10, 30), zone)
+        val planStoppedP3 = ScheduleCalculator.computeAlarmPlan(
+            now = t1030,
+            periods = defaults,
+            timetableSlots = monSlots,
+            skippedKeys = emptySet(),
+            zoneId = zone,
+            afterJustFinishedPeriodId = 3L,
+            hasActiveRecording = true
+        )
+        assertNull(planStoppedP3.activeStop)
+        assertNotNull(planStoppedP3.nextStart)
+        assertEquals(6L, planStoppedP3.nextStart!!.period.id)
+    }
 }
