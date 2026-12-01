@@ -41,6 +41,7 @@ import com.classrecorder.app.data.db.RecordingStatus
 import com.classrecorder.app.domain.FilenameHelper
 import com.classrecorder.app.ui.DayArchiveGroup
 import com.classrecorder.app.ui.MainUiState
+import com.classrecorder.app.ui.components.rememberCompactSummaryPreview
 
 @Composable
 fun ArchiveScreen(
@@ -229,9 +230,11 @@ private fun DayGroupCard(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        val preview = rememberCompactSummaryPreview(group.summary.summaryText)
                         Text(
-                            text = group.summary.summaryText,
+                            text = preview,
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )

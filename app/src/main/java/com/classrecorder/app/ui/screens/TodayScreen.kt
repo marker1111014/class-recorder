@@ -2,6 +2,7 @@ package com.classrecorder.app.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,8 +44,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.classrecorder.app.data.db.RecordingEntity
 import com.classrecorder.app.data.db.RecordingStatus
@@ -55,6 +59,7 @@ import com.classrecorder.app.service.RecorderPhase
 import com.classrecorder.app.ui.MainUiState
 import com.classrecorder.app.ui.PermissionStatus
 import com.classrecorder.app.ui.components.LiveAudioMeter
+import com.classrecorder.app.ui.components.rememberCompactSummaryPreview
 import com.classrecorder.app.ui.theme.CourseTagColors
 import java.time.ZonedDateTime
 
@@ -516,9 +521,11 @@ private fun AfterSchoolSummaryCard(
                 style = MaterialTheme.typography.titleMedium
             )
             if (summaryText.isNotBlank()) {
+                val preview = rememberCompactSummaryPreview(summaryText)
                 Text(
-                    text = summaryText,
+                    text = preview,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 4,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -784,7 +791,9 @@ fun RecordingInlineRow(
     Surface(
         shape = RectangleShape,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onEditNotes)
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
@@ -902,16 +911,41 @@ fun RecordingInlineRow(
                         )
                     }
                     if (recording.aiTranscriptOrSummary.isNotBlank()) {
+                        val previewBody = rememberCompactSummaryPreview(recording.aiTranscriptOrSummary)
+                        val primaryColor = MaterialTheme.colorScheme.primary
+                        val taggedPreview = remember(previewBody, primaryColor) {
+                            buildAnnotatedString {
+                                withStyle(
+                                    SpanStyle(
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = primaryColor
+                                    )
+                                ) {
+                                    append("摘要：")
+                                }
+                                append(previewBody)
+                            }
+                        }
                         Text(
-                            text = "摘要：${recording.aiTranscriptOrSummary}",
+                            text = taggedPreview,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val txHint = if (recording.transcriptText.isNotBlank()) {
+                            " · 含逐字稿（${recording.transcriptText.length} 字）"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = "點擊閱讀完整重點整理$txHint",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     } else if (recording.transcriptText.isNotBlank()) {
                         Text(
-                            text = "已轉逐字稿（${recording.transcriptText.length} 字 · 點擊筆記查看）",
+                            text = "已轉逐字稿（${recording.transcriptText.length} 字 · 點擊閱讀或整理重點）",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,

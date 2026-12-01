@@ -1,5 +1,6 @@
 package com.classrecorder.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ import com.classrecorder.app.data.db.RecordingStatus
 import com.classrecorder.app.domain.FilenameHelper
 import com.classrecorder.app.ui.DayArchiveGroup
 import com.classrecorder.app.ui.MainUiState
+import com.classrecorder.app.ui.components.RichSummaryContent
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -59,8 +61,12 @@ fun DailySummaryDetailScreen(
     onRunRecordingAi: (RecordingEntity) -> Unit,
     onEditRecordingNotes: (RecordingEntity) -> Unit,
     onShareRecording: (RecordingEntity) -> Unit,
-    onDeleteRecording: (RecordingEntity) -> Unit
+    onDeleteRecording: (RecordingEntity) -> Unit,
+    snackbarHost: @Composable () -> Unit = {},
+    bottomBar: @Composable () -> Unit = {}
 ) {
+    BackHandler(onBack = onBack)
+
     val group: DayArchiveGroup? = uiState.dayGroups.firstOrNull { it.dateIso == dateIso }
     val recordings = group?.recordings ?: emptyList()
     val summary = group?.summary
@@ -71,6 +77,8 @@ fun DailySummaryDetailScreen(
     val aiDayStatus = uiState.aiJobState.dateStatusMap[dateIso]
 
     Scaffold(
+        snackbarHost = snackbarHost,
+        bottomBar = bottomBar,
         topBar = {
             TopAppBar(
                 title = {
@@ -132,9 +140,9 @@ fun DailySummaryDetailScreen(
                         }
 
                         if (summary != null && summary.summaryText.isNotBlank()) {
-                            Text(
-                                text = summary.summaryText,
-                                style = MaterialTheme.typography.bodyMedium
+                            RichSummaryContent(
+                                rawText = summary.summaryText,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
 

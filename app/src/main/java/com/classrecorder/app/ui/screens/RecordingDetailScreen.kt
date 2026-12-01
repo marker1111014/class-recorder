@@ -1,0 +1,607 @@
+package com.classrecorder.app.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.classrecorder.app.data.db.RecordingEntity
+import com.classrecorder.app.data.db.RecordingStatus
+import com.classrecorder.app.domain.AiExportFormatter
+import com.classrecorder.app.domain.FilenameHelper
+import com.classrecorder.app.domain.MarkdownSummaryParser
+import com.classrecorder.app.ui.components.RichSummaryContent
+import com.classrecorder.app.ui.components.TranscriptSegmentRow
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RecordingDetailScreen(
+    recording: RecordingEntity,
+    isCurrentlyRecording: Boolean,
+    isPlaying: Boolean,
+    isAiBusy: Boolean,
+    aiStatusText: String?,
+    onBack: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onShare: () -> Unit,
+    onRunAiSummary: () -> Unit,
+    onRetranscribeAndSummarize: () -> Unit,
+    onCopySummary: (String) -> Unit,
+    onCopyTranscript: (String) -> Unit,
+    onSaveNotes: (classNote: String, homeworkNote: String, aiSummary: String) -> Unit,
+    snackbarHost: @Composable () -> Unit = {},
+    bottomBar: @Composable () -> Unit = {}
+) {
+    var selectedTab by remember(recording.id) { mutableIntStateOf(0) }
+    var isEditMode by remember(recording.id) { mutableStateOf(false) }
+
+    var classNoteDraft by remember(recording.id, recording.classNote) { mutableStateOf(recording.classNote) }
+    var homeworkNoteDraft by remember(recording.id, recording.homeworkNote) { mutableStateOf(recording.homeworkNote) }
+    var aiSummaryDraft by remember(recording.id, recording.aiTranscriptOrSummary) {
+        mutableStateOf(recording.aiTranscriptOrSummary)
+    }
+
+    var transcriptQuery by remember(recording.id) { mutableStateOf("") }
+
+    BackHandler {
+        if (isEditMode) {
+            classNoteDraft = recording.classNote
+            homeworkNoteDraft = recording.homeworkNote
+            aiSummaryDraft = recording.aiTranscriptOrSummary
+            isEditMode = false
+        } else {
+            onBack()
+        }
+    }
+
+    val title = recording.courseName.ifBlank { recording.periodName }
+    val timeRange = AiExportFormatter.formatRecordingTimeRange(recording)
+
+    Scaffold(
+        snackbarHost = snackbarHost,
+        bottomBar = bottomBar,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = title,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val dur = if (recording.status == RecordingStatus.COMPLETED) {
+                            " · ${FilenameHelper.formatDuration(recording.durationMs)}"
+                        } else {
+                            ""
+                        }
+                        Text(
+                            text = "${recording.dateIso} · $timeRange$dur",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = {
+                        if (isEditMode) {
+                            classNoteDraft = recording.classNote
+                            homeworkNoteDraft = recording.homeworkNote
+                            aiSummaryDraft = recording.aiTranscriptOrSummary
+                            isEditMode = false
+                        } else {
+                            onBack()
+                        }
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (isEditMode) {
+                        TextButton(
+                            onClick = {
+                                classNoteDraft = recording.classNote
+                                homeworkNoteDraft = recording.homeworkNote
+                                aiSummaryDraft = recording.aiTranscriptOrSummary
+                                isEditMode = false
+                            },
+                            shape = RectangleShape
+                        ) {
+                            Text("取消")
+                        }
+                        TextButton(
+                            onClick = {
+                                onSaveNotes(classNoteDraft, homeworkNoteDraft, aiSummaryDraft)
+                                isEditMode = false
+                            },
+                            shape = RectangleShape
+                        ) {
+                            Text("儲存", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                            IconButton(onClick = onTogglePlay) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                    contentDescription = if (isPlaying) "暫停" else "播放",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = onShare) {
+                                Icon(Icons.Rounded.Share, contentDescription = "分享音檔")
+                            }
+                        }
+                        IconButton(onClick = {
+                            selectedTab = 0
+                            isEditMode = true
+                        }) {
+                            Icon(Icons.Rounded.Edit, contentDescription = "編輯筆記")
+                        }
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            if (!isEditMode) {
+                TabRow(selectedTabIndex = selectedTab) {
+                    Tab(
+                        selected = (selectedTab == 0),
+                        onClick = { selectedTab = 0 },
+                        text = { Text("重點整理") }
+                    )
+                    val txLabel = if (recording.transcriptText.isNotBlank()) {
+                        "逐字稿 (${recording.transcriptText.length}字)"
+                    } else {
+                        "逐字稿"
+                    }
+                    Tab(
+                        selected = (selectedTab == 1),
+                        onClick = { selectedTab = 1 },
+                        text = { Text(txLabel) }
+                    )
+                }
+            }
+
+            if (isAiBusy) {
+                Surface(
+                    shape = RectangleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = aiStatusText?.ifBlank { null } ?: "AI 正在整理音檔內容…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            if (isEditMode) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedTextField(
+                        value = classNoteDraft,
+                        onValueChange = { classNoteDraft = it },
+                        label = { Text("課程重點（個人筆記）") },
+                        minLines = 3,
+                        maxLines = 8,
+                        shape = RectangleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = homeworkNoteDraft,
+                        onValueChange = { homeworkNoteDraft = it },
+                        label = { Text("作業／提醒") },
+                        minLines = 2,
+                        maxLines = 5,
+                        shape = RectangleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = aiSummaryDraft,
+                        onValueChange = { aiSummaryDraft = it },
+                        label = { Text("單節摘要內容") },
+                        minLines = 6,
+                        maxLines = 18,
+                        shape = RectangleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onSaveNotes(classNoteDraft, homeworkNoteDraft, aiSummaryDraft)
+                            isEditMode = false
+                        },
+                        shape = RectangleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("儲存修改")
+                    }
+                }
+            } else if (selectedTab == 0) {
+                SummaryReadTabContent(
+                    recording = recording,
+                    isCurrentlyRecording = isCurrentlyRecording,
+                    isAiBusy = isAiBusy,
+                    onRunAiSummary = onRunAiSummary,
+                    onCopySummary = onCopySummary,
+                    onEnterEdit = { isEditMode = true }
+                )
+            } else {
+                TranscriptReadTabContent(
+                    recording = recording,
+                    isCurrentlyRecording = isCurrentlyRecording,
+                    isAiBusy = isAiBusy,
+                    searchQuery = transcriptQuery,
+                    onSearchQueryChange = { transcriptQuery = it },
+                    onCopyTranscript = onCopyTranscript,
+                    onRetranscribe = onRetranscribeAndSummarize
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryReadTabContent(
+    recording: RecordingEntity,
+    isCurrentlyRecording: Boolean,
+    isAiBusy: Boolean,
+    onRunAiSummary: () -> Unit,
+    onCopySummary: (String) -> Unit,
+    onEnterEdit: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (recording.homeworkNote.isNotBlank()) {
+            Surface(
+                shape = RectangleShape,
+                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "手記作業／提醒",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = recording.homeworkNote.trim(),
+                        fontSize = 15.sp,
+                        lineHeight = 23.sp
+                    )
+                }
+            }
+        }
+
+        if (recording.classNote.isNotBlank()) {
+            Surface(
+                shape = RectangleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "我的課堂筆記",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = recording.classNote.trim(),
+                        fontSize = 15.sp,
+                        lineHeight = 23.sp
+                    )
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "單節重點摘要",
+                style = MaterialTheme.typography.titleMedium
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (recording.aiTranscriptOrSummary.isNotBlank()) {
+                    IconButton(onClick = {
+                        onCopySummary(MarkdownSummaryParser.stripMarkdownForPreview(recording.aiTranscriptOrSummary))
+                    }) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "複製摘要")
+                    }
+                }
+                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                    OutlinedButton(
+                        onClick = onRunAiSummary,
+                        enabled = !isAiBusy,
+                        shape = RectangleShape
+                    ) {
+                        if (isAiBusy) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("處理中")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (recording.aiTranscriptOrSummary.isBlank()) "AI 產生" else "重新摘要")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (recording.aiTranscriptOrSummary.isNotBlank()) {
+            RichSummaryContent(
+                rawText = recording.aiTranscriptOrSummary,
+                bodyFontSize = 15.sp,
+                bodyLineHeight = 24.sp
+            )
+        } else {
+            Surface(
+                shape = RectangleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "尚未產生本節摘要",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "可透過 Groq Whisper 轉字並整理重點，或手動編輯紀錄。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                            Button(
+                                onClick = onRunAiSummary,
+                                enabled = !isAiBusy,
+                                shape = RectangleShape,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("AI 轉錄並整理")
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = onEnterEdit,
+                            shape = RectangleShape,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("手寫筆記")
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun TranscriptReadTabContent(
+    recording: RecordingEntity,
+    isCurrentlyRecording: Boolean,
+    isAiBusy: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onCopyTranscript: (String) -> Unit,
+    onRetranscribe: () -> Unit
+) {
+    if (recording.transcriptText.isBlank()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = RectangleShape,
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("尚無語音逐字稿", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "使用 Groq Whisper（每日免費 8 小時）將整堂課錄音轉為帶時間戳的繁體中文逐字稿。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                        Button(
+                            onClick = onRetranscribe,
+                            enabled = !isAiBusy,
+                            shape = RectangleShape,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (isAiBusy) "轉錄處理中…" else "開始 Whisper 轉字")
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val segments = remember(recording.transcriptText) {
+        MarkdownSummaryParser.parseTranscriptSegments(recording.transcriptText)
+    }
+    val filtered = remember(segments, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) segments else segments.filter { it.text.lowercase().contains(q) }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchQueryChange,
+                placeholder = { Text("搜尋逐字稿關鍵字…") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchQueryChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "清除")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RectangleShape,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = { onCopyTranscript(recording.transcriptText) },
+                    shape = RectangleShape,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("複製逐字稿")
+                }
+                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                    OutlinedButton(
+                        onClick = onRetranscribe,
+                        enabled = !isAiBusy,
+                        shape = RectangleShape
+                    ) {
+                        Text("重新轉字")
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider()
+
+        if (filtered.isEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "找不到符合「$searchQuery」的段落",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                items(filtered) { segment ->
+                    TranscriptSegmentRow(
+                        segment = segment,
+                        searchQuery = searchQuery
+                    )
+                }
+            }
+        }
+    }
+}

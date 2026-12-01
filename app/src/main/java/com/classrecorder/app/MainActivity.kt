@@ -50,9 +50,9 @@ import com.classrecorder.app.data.db.RecordingEntity
 import com.classrecorder.app.ui.MainViewModel
 import com.classrecorder.app.ui.components.AiExportSheet
 import com.classrecorder.app.ui.components.AudioPlayerBar
-import com.classrecorder.app.ui.components.NoteEditorDialog
 import com.classrecorder.app.ui.screens.ArchiveScreen
 import com.classrecorder.app.ui.screens.DailySummaryDetailScreen
+import com.classrecorder.app.ui.screens.RecordingDetailScreen
 import com.classrecorder.app.ui.screens.SettingsScreen
 import com.classrecorder.app.ui.screens.TimetableScreen
 import com.classrecorder.app.ui.screens.TodayScreen
@@ -159,7 +159,7 @@ private fun ClassRecorderRoot(
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var detailDateIso by rememberSaveable { mutableStateOf<String?>(null) }
     var aiExportDateIso by rememberSaveable { mutableStateOf<String?>(null) }
-    var editingNoteRecordingId by remember { mutableStateOf<Long?>(null) }
+    var editingNoteRecordingId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     val multiPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -202,8 +202,71 @@ private fun ClassRecorderRoot(
         }
     }
 
+    val playerBarContent: @Composable () -> Unit = {
+        AudioPlayerBar(
+            playbackState = uiState.playbackState,
+            onTogglePlayPause = {
+                if (uiState.playbackState.isPlaying) {
+                    viewModel.playerController.pause()
+                } else {
+                    viewModel.playerController.resume()
+                }
+            },
+            onSeek = { viewModel.playerController.seekTo(it) },
+            onCycleSpeed = { viewModel.playerController.cycleSpeed() },
+            onClose = { viewModel.playerController.stop() }
+        )
+    }
+
+    val snackbarHostContent: @Composable () -> Unit = {
+        SnackbarHost(hostState = snackbarHostState)
+    }
+
+    val editingNoteRecording = editingNoteRecordingId?.let { id ->
+        uiState.todayRecordings.firstOrNull { it.id == id }
+            ?: uiState.dayGroups.asSequence().flatMap { it.recordings.asSequence() }.firstOrNull { it.id == id }
+    }
     val activeDetailDate = detailDateIso
-    if (activeDetailDate != null) {
+
+    if (editingNoteRecording != null) {
+        RecordingDetailScreen(
+            recording = editingNoteRecording,
+            isCurrentlyRecording = (editingNoteRecording.id == uiState.serviceState.activeRecordingId),
+            isPlaying = (editingNoteRecording.id == uiState.playbackState.activeRecordingId && uiState.playbackState.isPlaying),
+            isAiBusy = editingNoteRecording.id in uiState.aiJobState.activeRecordingIds,
+            aiStatusText = uiState.aiJobState.recordingStatusMap[editingNoteRecording.id],
+            onBack = { editingNoteRecordingId = null },
+            onTogglePlay = {
+                viewModel.playerController.togglePlay(
+                    editingNoteRecording.id,
+                    editingNoteRecording.filePath,
+                    editingNoteRecording.courseName.ifBlank { editingNoteRecording.periodName }
+                )
+            },
+            onShare = { viewModel.shareSingleRecording(editingNoteRecording) },
+            onRunAiSummary = { viewModel.summarizeSingleRecording(editingNoteRecording.id) },
+            onRetranscribeAndSummarize = {
+                viewModel.summarizeSingleRecording(editingNoteRecording.id, forceRetranscribe = true)
+            },
+            onCopySummary = { text ->
+                viewModel.copySummaryToClipboard(
+                    editingNoteRecording.courseName.ifBlank { editingNoteRecording.periodName },
+                    text
+                )
+            },
+            onCopyTranscript = { text ->
+                viewModel.copyTranscriptToClipboard(
+                    editingNoteRecording.courseName.ifBlank { editingNoteRecording.periodName },
+                    text
+                )
+            },
+            onSaveNotes = { classNote, hwNote, aiSummary ->
+                viewModel.saveRecordingNotes(editingNoteRecording.id, classNote, hwNote, aiSummary)
+            },
+            snackbarHost = snackbarHostContent,
+            bottomBar = playerBarContent
+        )
+    } else if (activeDetailDate != null) {
         DailySummaryDetailScreen(
             dateIso = activeDetailDate,
             uiState = uiState,
@@ -221,26 +284,16 @@ private fun ClassRecorderRoot(
             onRunRecordingAi = { rec -> viewModel.summarizeSingleRecording(rec.id) },
             onEditRecordingNotes = { editingNoteRecordingId = it.id },
             onShareRecording = { viewModel.shareSingleRecording(it) },
-            onDeleteRecording = { viewModel.deleteRecording(it) }
+            onDeleteRecording = { viewModel.deleteRecording(it) },
+            snackbarHost = snackbarHostContent,
+            bottomBar = playerBarContent
         )
     } else {
         Scaffold(
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            snackbarHost = snackbarHostContent,
             bottomBar = {
                 Column {
-                    AudioPlayerBar(
-                        playbackState = uiState.playbackState,
-                        onTogglePlayPause = {
-                            if (uiState.playbackState.isPlaying) {
-                                viewModel.playerController.pause()
-                            } else {
-                                viewModel.playerController.resume()
-                            }
-                        },
-                        onSeek = { viewModel.playerController.seekTo(it) },
-                        onCycleSpeed = { viewModel.playerController.cycleSpeed() },
-                        onClose = { viewModel.playerController.stop() }
-                    )
+                    playerBarContent()
                     HorizontalDivider()
                     NavigationBar(tonalElevation = 0.dp) {
                         AppTab.entries.forEachIndexed { idx, tab ->
@@ -342,26 +395,6 @@ private fun ClassRecorderRoot(
                 )
             }
         }
-    }
-
-    val editingNoteRecording = editingNoteRecordingId?.let { id ->
-        uiState.todayRecordings.firstOrNull { it.id == id }
-            ?: uiState.dayGroups.asSequence().flatMap { it.recordings.asSequence() }.firstOrNull { it.id == id }
-    }
-    editingNoteRecording?.let { rec ->
-        NoteEditorDialog(
-            recording = rec,
-            isAiBusy = rec.id in uiState.aiJobState.activeRecordingIds,
-            aiStatusText = uiState.aiJobState.recordingStatusMap[rec.id],
-            onRunAiSummary = { viewModel.summarizeSingleRecording(rec.id) },
-            onCopyTranscript = { text ->
-                viewModel.copyTranscriptToClipboard(rec.courseName.ifBlank { rec.periodName }, text)
-            },
-            onSave = { classNote, hwNote, aiSummary ->
-                viewModel.saveRecordingNotes(rec.id, classNote, hwNote, aiSummary)
-            },
-            onDismiss = { editingNoteRecordingId = null }
-        )
     }
 
     aiExportDateIso?.let { dateIso ->

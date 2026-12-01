@@ -656,6 +656,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarMessages.tryEmit("已複製「$title」逐字稿")
     }
 
+    fun copySummaryToClipboard(title: String, summaryText: String) {
+        if (summaryText.isBlank()) return
+        val ctx = getApplication<Application>()
+        val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("${title}_重點整理", summaryText))
+        _snackbarMessages.tryEmit("已複製「$title」重點整理")
+    }
+
     private suspend fun syncScheduleWithServiceAndAlarms() {
         val ctx = getApplication<Application>()
         val target: NextAlarmTarget? = AlarmScheduler.rescheduleNextAlarm(ctx, repository)
