@@ -93,4 +93,44 @@ class AiExportFormatterTest {
             assertTrue("2026-11-25_P03_1010-1100_國文.m4a" in names)
         }
     }
+
+    @Test
+    fun createDailyZipBundle_includesTranscriptFileWhenPresent() {
+        val audioFile = tempFolder.newFile("2026-11-25_P04_1110-1200_電路.m4a")
+        audioFile.writeBytes(byteArrayOf(1, 2, 3))
+
+        val rec = RecordingEntity(
+            id = 2,
+            dateIso = "2026-11-25",
+            dayOfWeek = 3,
+            periodId = 4L,
+            periodName = "第 4 節",
+            courseName = "基礎電路學",
+            scheduledStartMinute = 670,
+            scheduledEndMinute = 720,
+            actualStartEpochMs = 2_000_000L,
+            durationMs = 2_900_000L,
+            filePath = audioFile.absolutePath,
+            fileName = audioFile.name,
+            status = RecordingStatus.COMPLETED,
+            transcriptText = "[00:00] 今天講歐姆定律與克希荷夫電壓定律。"
+        )
+
+        val zipOut = File(tempFolder.root, "bundle_with_tx.zip")
+        AiExportFormatter.createDailyZipBundle(
+            outputZipFile = zipOut,
+            dateIso = "2026-11-25",
+            dayOfWeek = 3,
+            recordings = listOf(rec),
+            dailySummary = null,
+            promptTemplate = "請總結今日課程"
+        )
+
+        ZipFile(zipOut).use { zip ->
+            val entry = zip.getEntry("00_各節逐字稿_2026-11-25.txt")
+            assertTrue(entry != null)
+            val content = zip.getInputStream(entry).bufferedReader().readText()
+            assertTrue(content.contains("歐姆定律"))
+        }
+    }
 }

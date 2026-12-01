@@ -578,10 +578,17 @@ class ClassRecorderService : LifecycleService() {
                 return@launch
             }
             val finishedPeriodId = active.periodId
+            val finishedRecordingId = active.id
             val wasScheduledSlot = !active.isManual
             val finishedDateIso = active.dateIso
 
             finalizeCurrentRecording(markCompleted = true)
+            if (wasScheduledSlot) {
+                val savedRec = repository.getRecordingById(finishedRecordingId)
+                if (savedRec?.status == RecordingStatus.COMPLETED) {
+                    (application as ClassRecorderApp).enqueueAutoSummarizeIfEnabled(savedRec.id)
+                }
+            }
 
             val settings = repository.preferences.getSettings()
             val now = ZonedDateTime.now()

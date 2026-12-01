@@ -159,7 +159,7 @@ private fun ClassRecorderRoot(
     var selectedTabIndex by rememberSaveable { mutableIntStateOf(0) }
     var detailDateIso by rememberSaveable { mutableStateOf<String?>(null) }
     var aiExportDateIso by rememberSaveable { mutableStateOf<String?>(null) }
-    var editingNoteRecording by remember { mutableStateOf<RecordingEntity?>(null) }
+    var editingNoteRecordingId by remember { mutableStateOf<Long?>(null) }
 
     val multiPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -209,6 +209,7 @@ private fun ClassRecorderRoot(
             uiState = uiState,
             onBack = { detailDateIso = null },
             onOpenAiExport = { aiExportDateIso = activeDetailDate },
+            onGenerateDailyAiSummary = { viewModel.summarizeDay(activeDetailDate) },
             onCopyMarkdownReport = { viewModel.copyMarkdownReportToClipboard(activeDetailDate) },
             onTogglePlayRecording = { rec ->
                 viewModel.playerController.togglePlay(
@@ -217,7 +218,8 @@ private fun ClassRecorderRoot(
                     rec.courseName.ifBlank { rec.periodName }
                 )
             },
-            onEditRecordingNotes = { editingNoteRecording = it },
+            onRunRecordingAi = { rec -> viewModel.summarizeSingleRecording(rec.id) },
+            onEditRecordingNotes = { editingNoteRecordingId = it.id },
             onShareRecording = { viewModel.shareSingleRecording(it) },
             onDeleteRecording = { viewModel.deleteRecording(it) }
         )
@@ -282,9 +284,11 @@ private fun ClassRecorderRoot(
                             rec.courseName.ifBlank { rec.periodName }
                         )
                     },
-                    onEditRecordingNotes = { editingNoteRecording = it },
+                    onRunRecordingAi = { rec -> viewModel.summarizeSingleRecording(rec.id) },
+                    onEditRecordingNotes = { editingNoteRecordingId = it.id },
                     onShareRecording = { viewModel.shareSingleRecording(it) },
                     onDeleteRecording = { viewModel.deleteRecording(it) },
+                    onGenerateDailyAiSummary = { viewModel.summarizeDay(uiState.todayDateIso) },
                     onOpenAiExport = { aiExportDateIso = uiState.todayDateIso },
                     onGoToTimetable = { selectedTabIndex = AppTab.TIMETABLE.ordinal },
                     onGoToSettings = { selectedTabIndex = AppTab.SETTINGS.ordinal },
@@ -326,6 +330,13 @@ private fun ClassRecorderRoot(
                     onToggleShowWeekends = { viewModel.updateShowWeekends(it) },
                     onToggleKeepArmedOvernight = { viewModel.updateKeepArmedOvernight(it) },
                     onToggleKeepMicWarmBetweenClasses = { viewModel.updateKeepMicWarmBetweenClasses(it) },
+                    onToggleAutoSummarizeAfterClass = { viewModel.updateAutoSummarizeAfterClass(it) },
+                    onSaveAiProviderConfig = { groqKey, whisperModel, provider, llmKey, llmModel ->
+                        viewModel.updateAiProviderConfig(groqKey, whisperModel, provider, llmKey, llmModel)
+                    },
+                    onFetchAvailableModels = { provider, apiKey, onResult ->
+                        viewModel.fetchAvailableModelsForProvider(provider, apiKey, onResult)
+                    },
                     onUpdatePromptTemplate = { viewModel.updatePromptTemplate(it) },
                     modifier = mod
                 )
@@ -333,13 +344,23 @@ private fun ClassRecorderRoot(
         }
     }
 
+    val editingNoteRecording = editingNoteRecordingId?.let { id ->
+        uiState.todayRecordings.firstOrNull { it.id == id }
+            ?: uiState.dayGroups.asSequence().flatMap { it.recordings.asSequence() }.firstOrNull { it.id == id }
+    }
     editingNoteRecording?.let { rec ->
         NoteEditorDialog(
             recording = rec,
+            isAiBusy = rec.id in uiState.aiJobState.activeRecordingIds,
+            aiStatusText = uiState.aiJobState.recordingStatusMap[rec.id],
+            onRunAiSummary = { viewModel.summarizeSingleRecording(rec.id) },
+            onCopyTranscript = { text ->
+                viewModel.copyTranscriptToClipboard(rec.courseName.ifBlank { rec.periodName }, text)
+            },
             onSave = { classNote, hwNote, aiSummary ->
                 viewModel.saveRecordingNotes(rec.id, classNote, hwNote, aiSummary)
             },
-            onDismiss = { editingNoteRecording = null }
+            onDismiss = { editingNoteRecordingId = null }
         )
     }
 
@@ -356,6 +377,9 @@ private fun ClassRecorderRoot(
             generatedPromptPreview = promptPreview,
             initialSummaryTitle = existingSummary?.title ?: "",
             initialSummaryText = existingSummary?.summaryText ?: "",
+            isAiDayBusy = dateIso in uiState.aiJobState.summarizingDates,
+            aiDayStatus = uiState.aiJobState.dateStatusMap[dateIso],
+            onGenerateDailyAiSummary = { viewModel.summarizeDay(dateIso) },
             onCopyPrompt = { viewModel.copyAiPromptToClipboard(dateIso) },
             onShareAllAudioAndPrompt = { viewModel.shareAllAudioForDate(dateIso) },
             onShareZipBundle = { viewModel.shareDailyZipBundle(dateIso) },

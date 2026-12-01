@@ -103,6 +103,15 @@ interface RecordingDao {
     @Query("UPDATE recordings SET classNote = :classNote, homeworkNote = :homeworkNote, aiTranscriptOrSummary = :aiSummary WHERE id = :id")
     suspend fun updateNotes(id: Long, classNote: String, homeworkNote: String, aiSummary: String)
 
+    @Query("UPDATE recordings SET transcriptText = :transcriptText WHERE id = :id")
+    suspend fun updateTranscript(id: Long, transcriptText: String)
+
+    @Query("UPDATE recordings SET aiTranscriptOrSummary = :aiSummary WHERE id = :id")
+    suspend fun updateAiSummary(id: Long, aiSummary: String)
+
+    @Query("UPDATE recordings SET transcriptText = :transcriptText, aiTranscriptOrSummary = :aiSummary WHERE id = :id")
+    suspend fun updateAiResults(id: Long, transcriptText: String, aiSummary: String)
+
     @Query("SELECT SUM(fileSizeBytes) FROM recordings")
     fun observeTotalSizeBytes(): Flow<Long?>
 }

@@ -26,6 +26,7 @@ object NotificationHelper {
     const val NOTIFICATION_ID_START_PROMPT = 1002
     const val NOTIFICATION_ID_AFTER_SCHOOL = 1003
     const val NOTIFICATION_ID_ERROR = 1004
+    const val NOTIFICATION_ID_AI_READY = 1005
 
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -105,6 +106,33 @@ object NotificationHelper {
             .build()
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIFICATION_ID_ERROR, notification)
+    }
+
+    fun showAiSummaryReadyNotification(
+        context: Context,
+        title: String,
+        summaryPreview: String
+    ) {
+        ensureChannels(context)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val cleanPreview = summaryPreview.replace("\n", " ").trim().take(120)
+        val notification = NotificationCompat.Builder(context, CHANNEL_RECORDING_SERVICE)
+            .setSmallIcon(R.drawable.ic_schedule_notification)
+            .setContentTitle("AI 課堂摘要完成：$title")
+            .setContentText(cleanPreview.ifBlank { "點擊查看本節課堂重點整理" })
+            .setStyle(NotificationCompat.BigTextStyle().bigText(summaryPreview.take(400)))
+            .setContentIntent(mainActivityPendingIntent(context))
+            .setAutoCancel(true)
+            .build()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID_AI_READY, notification)
     }
 
     fun buildArmedNotification(context: Context, nextSlotDescription: String): Notification {

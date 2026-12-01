@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Pause
@@ -24,6 +25,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,9 +70,11 @@ fun TodayScreen(
     onStopRecording: () -> Unit,
     onToggleSkipToday: (Long, Boolean) -> Unit,
     onTogglePlayRecording: (RecordingEntity) -> Unit,
+    onRunRecordingAi: (RecordingEntity) -> Unit,
     onEditRecordingNotes: (RecordingEntity) -> Unit,
     onShareRecording: (RecordingEntity) -> Unit,
     onDeleteRecording: (RecordingEntity) -> Unit,
+    onGenerateDailyAiSummary: () -> Unit,
     onOpenAiExport: () -> Unit,
     onGoToTimetable: () -> Unit,
     onGoToSettings: () -> Unit,
@@ -85,6 +89,8 @@ fun TodayScreen(
     val recordingsByPeriodId = uiState.todayRecordings
         .filter { it.periodId != null }
         .groupBy { it.periodId!! }
+    val isAiDayBusy = uiState.todayDateIso in uiState.aiJobState.summarizingDates
+    val aiDayStatus = uiState.aiJobState.dateStatusMap[uiState.todayDateIso]
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -134,6 +140,9 @@ fun TodayScreen(
                 completedCount = completedTodayCount,
                 summaryTitle = uiState.todaySummary?.title ?: "",
                 summaryText = uiState.todaySummary?.summaryText ?: "",
+                isAiDayBusy = isAiDayBusy,
+                aiDayStatus = aiDayStatus,
+                onGenerateDailyAiSummary = onGenerateDailyAiSummary,
                 onOpenExport = onOpenAiExport
             )
         }
@@ -171,11 +180,14 @@ fun TodayScreen(
                 activeRecordingId = uiState.serviceState.activeRecordingId,
                 playingRecordingId = uiState.playbackState.activeRecordingId,
                 isAudioPlaying = uiState.playbackState.isPlaying,
+                activeAiIds = uiState.aiJobState.activeRecordingIds,
+                aiStatusMap = uiState.aiJobState.recordingStatusMap,
                 onToggleSkip = {
                     onToggleSkipToday(slotInstance.period.id, slotInstance.isSkipped)
                 },
                 onStartSlotNow = { onStartSlotNow(slotInstance) },
                 onTogglePlay = onTogglePlayRecording,
+                onRunAiSummary = onRunRecordingAi,
                 onEditNotes = onEditRecordingNotes,
                 onShare = onShareRecording,
                 onDelete = { pendingDeleteRecording = it }
@@ -199,7 +211,10 @@ fun TodayScreen(
                     recording = rec,
                     isCurrentlyRecording = (rec.id == uiState.serviceState.activeRecordingId),
                     isPlaying = (rec.id == uiState.playbackState.activeRecordingId && uiState.playbackState.isPlaying),
+                    isAiBusy = rec.id in uiState.aiJobState.activeRecordingIds,
+                    aiStatusText = uiState.aiJobState.recordingStatusMap[rec.id],
                     onTogglePlay = { onTogglePlayRecording(rec) },
+                    onRunAiSummary = { onRunRecordingAi(rec) },
                     onEditNotes = { onEditRecordingNotes(rec) },
                     onShare = { onShareRecording(rec) },
                     onDelete = { pendingDeleteRecording = rec }
@@ -481,6 +496,9 @@ private fun AfterSchoolSummaryCard(
     completedCount: Int,
     summaryTitle: String,
     summaryText: String,
+    isAiDayBusy: Boolean,
+    aiDayStatus: String?,
+    onGenerateDailyAiSummary: () -> Unit,
     onOpenExport: () -> Unit
 ) {
     Surface(
@@ -511,12 +529,34 @@ private fun AfterSchoolSummaryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            FilledTonalButton(
-                onClick = onOpenExport,
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RectangleShape
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (summaryText.isNotBlank()) "編輯 ／ 匯出" else "匯出音檔 ／ 寫總結")
+                Button(
+                    onClick = onGenerateDailyAiSummary,
+                    enabled = completedCount > 0 && !isAiDayBusy,
+                    modifier = Modifier.weight(1f),
+                    shape = RectangleShape
+                ) {
+                    if (isAiDayBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(aiDayStatus?.take(12) ?: "AI 整理中")
+                    } else {
+                        Text(if (summaryText.isNotBlank()) "AI 重整今日" else "AI 總結今日")
+                    }
+                }
+                FilledTonalButton(
+                    onClick = onOpenExport,
+                    shape = RectangleShape
+                ) {
+                    Text(if (summaryText.isNotBlank()) "編輯／匯出" else "匯出／手寫")
+                }
             }
         }
     }
@@ -561,9 +601,12 @@ private fun ScheduledSlotTimelineCard(
     activeRecordingId: Long?,
     playingRecordingId: Long?,
     isAudioPlaying: Boolean,
+    activeAiIds: Set<Long>,
+    aiStatusMap: Map<Long, String>,
     onToggleSkip: () -> Unit,
     onStartSlotNow: () -> Unit,
     onTogglePlay: (RecordingEntity) -> Unit,
+    onRunAiSummary: (RecordingEntity) -> Unit,
     onEditNotes: (RecordingEntity) -> Unit,
     onShare: (RecordingEntity) -> Unit,
     onDelete: (RecordingEntity) -> Unit
@@ -665,7 +708,10 @@ private fun ScheduledSlotTimelineCard(
                     recording = rec,
                     isCurrentlyRecording = (rec.id == activeRecordingId),
                     isPlaying = (rec.id == playingRecordingId && isAudioPlaying),
+                    isAiBusy = rec.id in activeAiIds,
+                    aiStatusText = aiStatusMap[rec.id],
                     onTogglePlay = { onTogglePlay(rec) },
+                    onRunAiSummary = { onRunAiSummary(rec) },
                     onEditNotes = { onEditNotes(rec) },
                     onShare = { onShare(rec) },
                     onDelete = { onDelete(rec) }
@@ -680,7 +726,10 @@ fun RecordingItemCard(
     recording: RecordingEntity,
     isCurrentlyRecording: Boolean,
     isPlaying: Boolean,
+    isAiBusy: Boolean = false,
+    aiStatusText: String? = null,
     onTogglePlay: () -> Unit,
+    onRunAiSummary: () -> Unit = {},
     onEditNotes: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
@@ -707,7 +756,10 @@ fun RecordingItemCard(
                 recording = recording,
                 isCurrentlyRecording = isCurrentlyRecording,
                 isPlaying = isPlaying,
+                isAiBusy = isAiBusy,
+                aiStatusText = aiStatusText,
                 onTogglePlay = onTogglePlay,
+                onRunAiSummary = onRunAiSummary,
                 onEditNotes = onEditNotes,
                 onShare = onShare,
                 onDelete = onDelete
@@ -721,7 +773,10 @@ fun RecordingInlineRow(
     recording: RecordingEntity,
     isCurrentlyRecording: Boolean,
     isPlaying: Boolean,
+    isAiBusy: Boolean = false,
+    aiStatusText: String? = null,
     onTogglePlay: () -> Unit,
+    onRunAiSummary: () -> Unit = {},
     onEditNotes: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit
@@ -767,6 +822,24 @@ fun RecordingInlineRow(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                    if (isAiBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(horizontal = 7.dp)
+                                .size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        IconButton(onClick = onRunAiSummary, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "AI 摘要",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
                 IconButton(onClick = onEditNotes, modifier = Modifier.size(32.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.EditNote,
@@ -793,7 +866,20 @@ fun RecordingInlineRow(
                 }
             }
 
-            if (recording.classNote.isNotBlank() || recording.homeworkNote.isNotBlank() || recording.aiTranscriptOrSummary.isNotBlank()) {
+            if (isAiBusy && !aiStatusText.isNullOrBlank()) {
+                Text(
+                    text = aiStatusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+            }
+
+            if (recording.classNote.isNotBlank() ||
+                recording.homeworkNote.isNotBlank() ||
+                recording.aiTranscriptOrSummary.isNotBlank() ||
+                recording.transcriptText.isNotBlank()
+            ) {
                 Column(
                     modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -820,7 +906,15 @@ fun RecordingInlineRow(
                             text = "摘要：${recording.aiTranscriptOrSummary}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
-                            maxLines = 2,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else if (recording.transcriptText.isNotBlank()) {
+                        Text(
+                            text = "已轉逐字稿（${recording.transcriptText.length} 字 · 點擊筆記查看）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

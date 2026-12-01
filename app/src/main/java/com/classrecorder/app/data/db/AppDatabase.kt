@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
@@ -14,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecordingEntity::class,
         DailySummaryEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -27,6 +28,14 @@ abstract class AppDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: AppDatabase? = null
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE recordings ADD COLUMN transcriptText TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
 
         val OLD_V1_DEFAULT_PERIODS = listOf(
             PeriodDefinitionEntity(orderIndex = 1, name = "第 1 節", startMinuteOfDay = 8 * 60 + 10, endMinuteOfDay = 9 * 60),
@@ -69,6 +78,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "class_recorder.db"
                 )
+                    .addMigrations(MIGRATION_1_2)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

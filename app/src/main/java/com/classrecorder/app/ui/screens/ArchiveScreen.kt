@@ -64,7 +64,8 @@ fun ArchiveScreen(
                             rec.periodName.lowercase().contains(q) ||
                             rec.classNote.lowercase().contains(q) ||
                             rec.homeworkNote.lowercase().contains(q) ||
-                            rec.aiTranscriptOrSummary.lowercase().contains(q)
+                            rec.aiTranscriptOrSummary.lowercase().contains(q) ||
+                            rec.transcriptText.lowercase().contains(q)
                     }
             }
         }

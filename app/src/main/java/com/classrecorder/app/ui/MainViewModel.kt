@@ -11,6 +11,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.classrecorder.app.ClassRecorderApp
+import com.classrecorder.app.ai.AiApiClient
+import com.classrecorder.app.ai.AiJobState
 import com.classrecorder.app.audio.AudioPlayerController
 import com.classrecorder.app.audio.PlaybackUiState
 import com.classrecorder.app.data.db.AppDatabase
@@ -19,6 +21,7 @@ import com.classrecorder.app.data.db.PeriodDefinitionEntity
 import com.classrecorder.app.data.db.RecordingEntity
 import com.classrecorder.app.data.db.RecordingStatus
 import com.classrecorder.app.data.db.TimetableSlotEntity
+import com.classrecorder.app.data.prefs.AiLlmProvider
 import com.classrecorder.app.data.prefs.AudioQualityPreset
 import com.classrecorder.app.data.prefs.UserSettings
 import com.classrecorder.app.domain.AiExportFormatter
@@ -80,13 +83,15 @@ data class MainUiState(
     val settings: UserSettings = UserSettings(),
     val totalStorageBytes: Long = 0L,
     val serviceState: RecorderServiceState = RecorderServiceState(),
-    val playbackState: PlaybackUiState = PlaybackUiState()
+    val playbackState: PlaybackUiState = PlaybackUiState(),
+    val aiJobState: AiJobState = AiJobState()
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as ClassRecorderApp
     private val repository = app.repository
+    private val aiCoordinator = app.aiCoordinator
     val playerController = AudioPlayerController()
 
     private val _clockTick = MutableStateFlow(System.currentTimeMillis())
@@ -109,20 +114,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         BaseDataBundle(periods, slots, skippedKeys, recordings, summaries)
     }
 
+    private val runtimeOverlayFlow = combine(
+        ClassRecorderService.serviceState,
+        playerController.state,
+        aiCoordinator.jobState,
+        _clockTick
+    ) { serviceState, playbackState, aiJobState, _ ->
+        Triple(serviceState, playbackState, aiJobState)
+    }
+
     val uiState: StateFlow<MainUiState> = combine(
         baseDataFlow,
         repository.settingsFlow,
         repository.totalStorageBytesFlow,
-        ClassRecorderService.serviceState,
-        playerController.state,
-        _clockTick
-    ) { values ->
-        @Suppress("UNCHECKED_CAST")
-        val base = values[0] as BaseDataBundle
-        val settings = values[1] as UserSettings
-        val totalBytes = values[2] as Long
-        val serviceState = values[3] as RecorderServiceState
-        val playbackState = values[4] as PlaybackUiState
+        runtimeOverlayFlow
+    ) { base, settings, totalBytes, overlay ->
+        val serviceState = overlay.first
+        val playbackState = overlay.second
+        val aiJobState = overlay.third
 
         val now = ZonedDateTime.now()
         val today = now.toLocalDate()
@@ -190,7 +199,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             settings = settings,
             totalStorageBytes = totalBytes,
             serviceState = serviceState,
-            playbackState = playbackState
+            playbackState = playbackState,
+            aiJobState = aiJobState
         )
     }.stateIn(
         scope = viewModelScope,
@@ -568,6 +578,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.updatePromptTemplate(template)
             _snackbarMessages.tryEmit("已更新 AI 總結提示詞範本")
         }
+    }
+
+    fun updateAiProviderConfig(
+        groqApiKey: String,
+        whisperModel: String,
+        provider: AiLlmProvider,
+        llmApiKey: String,
+        llmModel: String
+    ) {
+        viewModelScope.launch {
+            repository.updateAiProviderConfig(
+                groqApiKey = groqApiKey,
+                whisperModel = whisperModel,
+                provider = provider,
+                llmApiKey = llmApiKey,
+                llmModel = llmModel
+            )
+            _snackbarMessages.tryEmit("已儲存 AI API 設定")
+        }
+    }
+
+    fun updateAutoSummarizeAfterClass(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.updateAutoSummarizeAfterClass(enabled)
+        }
+    }
+
+    fun fetchAvailableModelsForProvider(
+        provider: AiLlmProvider,
+        apiKey: String,
+        onResult: (Result<List<String>>) -> Unit
+    ) {
+        viewModelScope.launch {
+            val res = AiApiClient.fetchAvailableModels(provider, apiKey)
+            res.onFailure { err ->
+                _snackbarMessages.tryEmit(err.localizedMessage ?: "載入模型清單失敗")
+            }
+            onResult(res)
+        }
+    }
+
+    fun summarizeSingleRecording(recordingId: Long, forceRetranscribe: Boolean = false) {
+        viewModelScope.launch {
+            val result = aiCoordinator.summarizeSingleRecording(recordingId, forceRetranscribe)
+            result.fold(
+                onSuccess = { rec ->
+                    val name = rec.courseName.ifBlank { rec.periodName }
+                    _snackbarMessages.tryEmit("已完成「$name」AI 轉錄與重點整理")
+                },
+                onFailure = { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "AI 整理失敗")
+                }
+            )
+        }
+    }
+
+    fun summarizeDay(dateIso: String) {
+        viewModelScope.launch {
+            val result = aiCoordinator.summarizeDay(dateIso)
+            result.fold(
+                onSuccess = {
+                    _snackbarMessages.tryEmit("已完成 $dateIso 今日 AI 總結")
+                },
+                onFailure = { err ->
+                    _snackbarMessages.tryEmit(err.localizedMessage ?: "今日總結產生失敗")
+                }
+            )
+        }
+    }
+
+    fun copyTranscriptToClipboard(title: String, transcriptText: String) {
+        if (transcriptText.isBlank()) return
+        val ctx = getApplication<Application>()
+        val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("${title}_逐字稿", transcriptText))
+        _snackbarMessages.tryEmit("已複製「$title」逐字稿")
     }
 
     private suspend fun syncScheduleWithServiceAndAlarms() {

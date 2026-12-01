@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -17,6 +20,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -37,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import com.classrecorder.app.data.db.RecordingEntity
+import com.classrecorder.app.data.db.RecordingStatus
 import com.classrecorder.app.domain.FilenameHelper
 import com.classrecorder.app.ui.DayArchiveGroup
 import com.classrecorder.app.ui.MainUiState
@@ -48,8 +53,10 @@ fun DailySummaryDetailScreen(
     uiState: MainUiState,
     onBack: () -> Unit,
     onOpenAiExport: () -> Unit,
+    onGenerateDailyAiSummary: () -> Unit,
     onCopyMarkdownReport: () -> Unit,
     onTogglePlayRecording: (RecordingEntity) -> Unit,
+    onRunRecordingAi: (RecordingEntity) -> Unit,
     onEditRecordingNotes: (RecordingEntity) -> Unit,
     onShareRecording: (RecordingEntity) -> Unit,
     onDeleteRecording: (RecordingEntity) -> Unit
@@ -59,6 +66,9 @@ fun DailySummaryDetailScreen(
     val summary = group?.summary
     val dow = group?.dayOfWeek ?: 1
     var pendingDelete by remember { mutableStateOf<RecordingEntity?>(null) }
+    val completedCount = recordings.count { it.status == RecordingStatus.COMPLETED }
+    val isAiDayBusy = dateIso in uiState.aiJobState.summarizingDates
+    val aiDayStatus = uiState.aiJobState.dateStatusMap[dateIso]
 
     Scaffold(
         topBar = {
@@ -126,13 +136,35 @@ fun DailySummaryDetailScreen(
                                 text = summary.summaryText,
                                 style = MaterialTheme.typography.bodyMedium
                             )
-                        } else {
-                            FilledTonalButton(
-                                onClick = onOpenAiExport,
-                                modifier = Modifier.fillMaxWidth(),
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onGenerateDailyAiSummary,
+                                enabled = completedCount > 0 && !isAiDayBusy,
+                                modifier = Modifier.weight(1f),
                                 shape = RectangleShape
                             ) {
-                                Text("匯出音檔 ／ 撰寫總結")
+                                if (isAiDayBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(aiDayStatus?.take(12) ?: "AI 整理中")
+                                } else {
+                                    Text(if (summary?.summaryText.isNullOrBlank()) "AI 一鍵總結" else "AI 重整今日")
+                                }
+                            }
+                            FilledTonalButton(
+                                onClick = onOpenAiExport,
+                                shape = RectangleShape
+                            ) {
+                                Text("匯出")
                             }
                         }
                     }
@@ -154,7 +186,10 @@ fun DailySummaryDetailScreen(
                     recording = rec,
                     isCurrentlyRecording = (rec.id == uiState.serviceState.activeRecordingId),
                     isPlaying = (rec.id == uiState.playbackState.activeRecordingId && uiState.playbackState.isPlaying),
+                    isAiBusy = rec.id in uiState.aiJobState.activeRecordingIds,
+                    aiStatusText = uiState.aiJobState.recordingStatusMap[rec.id],
                     onTogglePlay = { onTogglePlayRecording(rec) },
+                    onRunAiSummary = { onRunRecordingAi(rec) },
                     onEditNotes = { onEditRecordingNotes(rec) },
                     onShare = { onShareRecording(rec) },
                     onDelete = { pendingDelete = rec }

@@ -105,6 +105,29 @@ object AiExportFormatter {
         }
     }
 
+    fun buildDailyTranscriptsText(
+        dateIso: String,
+        dayOfWeek: Int,
+        recordings: List<RecordingEntity>,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String = buildString {
+        val withTranscripts = recordings
+            .filter { it.transcriptText.isNotBlank() }
+            .sortedBy { it.actualStartEpochMs }
+        if (withTranscripts.isEmpty()) return@buildString
+
+        val dayLabel = FilenameHelper.dayOfWeekLabel(dayOfWeek)
+        appendLine("# $dateIso（$dayLabel）課堂逐字稿")
+        appendLine()
+        withTranscripts.forEachIndexed { idx, rec ->
+            val title = rec.courseName.ifBlank { rec.periodName }
+            val timeRange = formatRecordingTimeRange(rec, zoneId)
+            appendLine("## ${idx + 1}. $timeRange｜$title（${rec.periodName}）")
+            appendLine(rec.transcriptText.trim())
+            appendLine()
+        }
+    }
+
     fun formatRecordingTimeRange(
         rec: RecordingEntity,
         zoneId: ZoneId = ZoneId.systemDefault()
@@ -130,6 +153,7 @@ object AiExportFormatter {
         outputZipFile.parentFile?.mkdirs()
         val promptText = buildAiPromptForDay(dateIso, dayOfWeek, recordings, dailySummary, promptTemplate)
         val markdownReport = buildDailyMarkdownReport(dateIso, dayOfWeek, recordings, dailySummary)
+        val transcriptsText = buildDailyTranscriptsText(dateIso, dayOfWeek, recordings)
 
         ZipOutputStream(BufferedOutputStream(FileOutputStream(outputZipFile))).use { zos ->
             zos.putNextEntry(ZipEntry("00_AI_總結提示詞_Prompt.txt"))
@@ -139,6 +163,12 @@ object AiExportFormatter {
             zos.putNextEntry(ZipEntry("00_今日筆記與時間軸.md"))
             zos.write(markdownReport.toByteArray(Charsets.UTF_8))
             zos.closeEntry()
+
+            if (transcriptsText.isNotBlank()) {
+                zos.putNextEntry(ZipEntry("00_各節逐字稿_${dateIso}.txt"))
+                zos.write(transcriptsText.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
 
             val seenNames = mutableSetOf<String>()
             recordings.forEach { rec ->

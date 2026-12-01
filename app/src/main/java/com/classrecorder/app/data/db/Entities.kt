@@ -90,7 +90,8 @@ data class RecordingEntity(
     val isManual: Boolean = false,
     val classNote: String = "",
     val homeworkNote: String = "",
-    val aiTranscriptOrSummary: String = ""
+    val aiTranscriptOrSummary: String = "",
+    val transcriptText: String = ""
 )
 
 @Entity(tableName = "daily_summaries")

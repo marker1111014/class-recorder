@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -25,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontWeight
@@ -38,6 +42,9 @@ fun AiExportSheet(
     generatedPromptPreview: String,
     initialSummaryTitle: String,
     initialSummaryText: String,
+    isAiDayBusy: Boolean = false,
+    aiDayStatus: String? = null,
+    onGenerateDailyAiSummary: () -> Unit = {},
     onCopyPrompt: () -> Unit,
     onShareAllAudioAndPrompt: () -> Unit,
     onShareZipBundle: () -> Unit,
@@ -64,7 +71,7 @@ fun AiExportSheet(
         ) {
             Column {
                 Text(
-                    text = "匯出與每日總結",
+                    text = "AI 總結與匯出",
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
@@ -75,6 +82,25 @@ fun AiExportSheet(
             }
 
             Button(
+                onClick = onGenerateDailyAiSummary,
+                enabled = recordingCount > 0 && !isAiDayBusy,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RectangleShape
+            ) {
+                if (isAiDayBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(aiDayStatus?.ifBlank { null } ?: "AI 整理中…")
+                } else {
+                    Text(if (initialSummaryText.isBlank()) "AI 一鍵總結今日課程" else "AI 重新總結今日課程")
+                }
+            }
+
+            OutlinedButton(
                 onClick = onShareAllAudioAndPrompt,
                 enabled = recordingCount > 0,
                 modifier = Modifier.fillMaxWidth(),
@@ -137,10 +163,23 @@ fun AiExportSheet(
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
-            Text(
-                text = "今日總結",
-                style = MaterialTheme.typography.titleSmall
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "今日總結",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                if (isAiDayBusy && !aiDayStatus.isNullOrBlank()) {
+                    Text(
+                        text = aiDayStatus,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
 
             OutlinedTextField(
                 value = summaryTitle,
@@ -156,7 +195,7 @@ fun AiExportSheet(
                 onValueChange = { summaryText = it },
                 label = { Text("總結內容") },
                 minLines = 4,
-                maxLines = 8,
+                maxLines = 10,
                 shape = RectangleShape,
                 modifier = Modifier.fillMaxWidth()
             )

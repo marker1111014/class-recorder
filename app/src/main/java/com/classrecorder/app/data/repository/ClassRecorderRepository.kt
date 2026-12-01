@@ -229,6 +229,18 @@ class ClassRecorderRepository(
         recordingDao.updateNotes(id, classNote, homeworkNote, aiSummary)
     }
 
+    suspend fun updateRecordingTranscript(id: Long, transcriptText: String) {
+        recordingDao.updateTranscript(id, transcriptText)
+    }
+
+    suspend fun updateRecordingAiSummary(id: Long, aiSummary: String) {
+        recordingDao.updateAiSummary(id, aiSummary)
+    }
+
+    suspend fun updateRecordingAiResults(id: Long, transcriptText: String, aiSummary: String) {
+        recordingDao.updateAiResults(id, transcriptText, aiSummary)
+    }
+
     suspend fun deleteRecording(recording: RecordingEntity) {
         withContext(Dispatchers.IO) {
             val file = File(recording.filePath)
@@ -354,6 +366,10 @@ class ClassRecorderRepository(
 
             writeTextToDownloads(resolver, relativeFolder, "AI_總結提示詞_${dateIso}.txt", promptText)
             writeTextToDownloads(resolver, relativeFolder, "今日筆記與時間軸_${dateIso}.md", markdownText)
+            val transcriptsText = AiExportFormatter.buildDailyTranscriptsText(dateIso, dayOfWeek, recordings)
+            if (transcriptsText.isNotBlank()) {
+                writeTextToDownloads(resolver, relativeFolder, "各節逐字稿_${dateIso}.txt", transcriptsText)
+            }
 
             Result.success("已匯出 $exportedCount 段音檔與筆記至「下載 / ClassRecorder / $dateIso」")
         } else {
@@ -365,6 +381,10 @@ class ClassRecorderRepository(
             }
             File(targetDir, "AI_總結提示詞_${dateIso}.txt").writeText(promptText)
             File(targetDir, "今日筆記與時間軸_${dateIso}.md").writeText(markdownText)
+            val transcriptsText = AiExportFormatter.buildDailyTranscriptsText(dateIso, dayOfWeek, recordings)
+            if (transcriptsText.isNotBlank()) {
+                File(targetDir, "各節逐字稿_${dateIso}.txt").writeText(transcriptsText)
+            }
             Result.success("已匯出 ${recordings.size} 段音檔至 ${targetDir.absolutePath}")
         }
     }
@@ -398,4 +418,15 @@ class ClassRecorderRepository(
     suspend fun updateAudioQuality(preset: AudioQualityPreset) = preferences.setAudioQuality(preset)
     suspend fun updateBuffers(startSec: Int, endSec: Int) = preferences.setBuffers(startSec, endSec)
     suspend fun updatePromptTemplate(template: String) = preferences.setAiPromptTemplate(template)
+    suspend fun updateAiProviderConfig(
+        groqApiKey: String,
+        whisperModel: String,
+        provider: com.classrecorder.app.data.prefs.AiLlmProvider,
+        llmApiKey: String,
+        llmModel: String
+    ) = preferences.setAiProviderConfig(groqApiKey, whisperModel, provider, llmApiKey, llmModel)
+    suspend fun updateAiLlmProvider(provider: com.classrecorder.app.data.prefs.AiLlmProvider) =
+        preferences.setAiLlmProvider(provider)
+    suspend fun updateAutoSummarizeAfterClass(enabled: Boolean) =
+        preferences.setAutoSummarizeAfterClass(enabled)
 }
