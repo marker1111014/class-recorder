@@ -459,6 +459,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _snackbarMessages.tryEmit("已複製 $dateIso 的 Markdown 總結報告")
     }
 
+    fun shareDailyTextSummary(dateIso: String) {
+        val group = uiState.value.dayGroups.firstOrNull { it.dateIso == dateIso }
+        val recs = group?.recordings ?: uiState.value.todayRecordings.filter { it.dateIso == dateIso }
+        val summary = group?.summary ?: if (dateIso == uiState.value.todayDateIso) uiState.value.todaySummary else null
+        val dow = group?.dayOfWeek ?: runCatching { LocalDate.parse(dateIso).dayOfWeek.value }.getOrDefault(1)
+        val report = AiExportFormatter.buildDailyMarkdownReport(dateIso, dow, recs, summary)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "$dateIso 課堂重點整理")
+            putExtra(Intent.EXTRA_TEXT, report)
+        }
+        _shareIntentEvents.tryEmit(Intent.createChooser(shareIntent, "分享 $dateIso 重點報告"))
+    }
+
     fun shareSingleRecording(recording: RecordingEntity) {
         val ctx = getApplication<Application>()
         val file = File(recording.filePath)

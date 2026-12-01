@@ -73,7 +73,6 @@ fun TimetableScreen(
     uiState: MainUiState,
     onSaveTimetableSlotsBatch: (dayOfWeek: Int, periodIds: List<Long>, enabled: Boolean, courseName: String, classroom: String, colorTag: Int) -> Unit,
     onQuickPaintSlot: (dayOfWeek: Int, periodId: Long, courseName: String, classroom: String, colorTag: Int, eraseMode: Boolean) -> Unit,
-    onApplySampleMorning34: () -> Unit,
     onSavePeriod: (PeriodDefinitionEntity) -> Unit,
     onDeletePeriod: (PeriodDefinitionEntity) -> Unit,
     onApplyUniversityPreset: () -> Unit,
@@ -93,7 +92,6 @@ fun TimetableScreen(
     val slotMap = remember(uiState.timetableSlots) {
         uiState.timetableSlots.associateBy { it.dayOfWeek to it.periodId }
     }
-    val hasAnyEnabledSlot = uiState.timetableSlots.any { it.enabled }
 
     val existingCourses = remember(uiState.timetableSlots) {
         uiState.timetableSlots
@@ -164,30 +162,6 @@ fun TimetableScreen(
                         brushEraseMode = false
                     }
                 )
-            }
-        }
-
-        if (!hasAnyEnabledSlot && !quickPaintEnabled) {
-            item {
-                Surface(
-                    shape = RectangleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "套用第 3、4 節範例課表",
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = onApplySampleMorning34, shape = RectangleShape) {
-                            Text("套用", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
             }
         }
 

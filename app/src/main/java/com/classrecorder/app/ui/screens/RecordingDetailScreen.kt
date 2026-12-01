@@ -1,8 +1,10 @@
 package com.classrecorder.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,16 +21,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -36,7 +40,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -77,6 +80,7 @@ fun RecordingDetailScreen(
     onBack: () -> Unit,
     onTogglePlay: () -> Unit,
     onShare: () -> Unit,
+    onDelete: () -> Unit,
     onRunAiSummary: () -> Unit,
     onRetranscribeAndSummarize: () -> Unit,
     onCopySummary: (String) -> Unit,
@@ -87,6 +91,8 @@ fun RecordingDetailScreen(
 ) {
     var selectedTab by remember(recording.id) { mutableIntStateOf(0) }
     var isEditMode by remember(recording.id) { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     var classNoteDraft by remember(recording.id, recording.classNote) { mutableStateOf(recording.classNote) }
     var homeworkNoteDraft by remember(recording.id, recording.homeworkNote) { mutableStateOf(recording.homeworkNote) }
@@ -179,15 +185,83 @@ fun RecordingDetailScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            IconButton(onClick = onShare) {
-                                Icon(Icons.Rounded.Share, contentDescription = "分享音檔")
-                            }
                         }
                         IconButton(onClick = {
                             selectedTab = 0
                             isEditMode = true
                         }) {
                             Icon(Icons.Rounded.Edit, contentDescription = "編輯筆記")
+                        }
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "更多功能")
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                if (recording.aiTranscriptOrSummary.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        text = { Text("複製重點整理") },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onCopySummary(
+                                                MarkdownSummaryParser.stripMarkdownForPreview(
+                                                    recording.aiTranscriptOrSummary
+                                                )
+                                            )
+                                        }
+                                    )
+                                }
+                                if (recording.transcriptText.isNotBlank()) {
+                                    DropdownMenuItem(
+                                        text = { Text("複製完整逐字稿") },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onCopyTranscript(recording.transcriptText)
+                                        }
+                                    )
+                                }
+                                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (recording.aiTranscriptOrSummary.isBlank()) "AI 產生重點整理" else "重新整理 AI 摘要")
+                                        },
+                                        enabled = !isAiBusy,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onRunAiSummary()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("重新轉錄逐字稿") },
+                                        enabled = !isAiBusy,
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onRetranscribeAndSummarize()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("分享音檔") },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onShare()
+                                        }
+                                    )
+                                }
+                                if (!isCurrentlyRecording) {
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text("刪除錄音", color = MaterialTheme.colorScheme.error)
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showDeleteConfirm = true
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -305,6 +379,32 @@ fun RecordingDetailScreen(
             }
         }
     }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            shape = RectangleShape,
+            title = { Text("刪除錄音？") },
+            text = { Text("確定要刪除「$title」的錄音與筆記？") },
+            confirmButton = {
+                Button(
+                    shape = RectangleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    }
+                ) {
+                    Text("刪除")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }, shape = RectangleShape) {
+                    Text("取消")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -375,48 +475,22 @@ private fun SummaryReadTabContent(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "單節重點摘要",
-                style = MaterialTheme.typography.titleMedium
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (recording.aiTranscriptOrSummary.isNotBlank()) {
-                    IconButton(onClick = {
-                        onCopySummary(MarkdownSummaryParser.stripMarkdownForPreview(recording.aiTranscriptOrSummary))
-                    }) {
-                        Icon(Icons.Rounded.ContentCopy, contentDescription = "複製摘要")
-                    }
-                }
-                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
-                    OutlinedButton(
-                        onClick = onRunAiSummary,
-                        enabled = !isAiBusy,
-                        shape = RectangleShape
-                    ) {
-                        if (isAiBusy) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("處理中")
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (recording.aiTranscriptOrSummary.isBlank()) "AI 產生" else "重新摘要")
-                        }
-                    }
+        if (recording.aiTranscriptOrSummary.isNotBlank()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "AI 重點整理",
+                    style = MaterialTheme.typography.titleMedium
+                )
+                IconButton(onClick = {
+                    onCopySummary(MarkdownSummaryParser.stripMarkdownForPreview(recording.aiTranscriptOrSummary))
+                }) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "複製重點整理")
                 }
             }
-        }
-
-        if (recording.aiTranscriptOrSummary.isNotBlank()) {
             RichSummaryContent(
                 rawText = recording.aiTranscriptOrSummary,
                 bodyFontSize = 15.sp,
@@ -434,11 +508,11 @@ private fun SummaryReadTabContent(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "尚未產生本節摘要",
+                        text = "尚未產生本節重點整理",
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
-                        text = "可透過 Groq Whisper 轉字並整理重點，或手動編輯紀錄。",
+                        text = "由 Whisper 轉字並自動摘要重點與作業提醒。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -450,13 +524,12 @@ private fun SummaryReadTabContent(
                                 shape = RectangleShape,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text("AI 轉錄並整理")
+                                Text("AI 產生重點整理")
                             }
                         }
                         FilledTonalButton(
                             onClick = onEnterEdit,
-                            shape = RectangleShape,
-                            modifier = Modifier.weight(1f)
+                            shape = RectangleShape
                         ) {
                             Text("手寫筆記")
                         }
@@ -498,7 +571,7 @@ private fun TranscriptReadTabContent(
                 ) {
                     Text("尚無語音逐字稿", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "使用 Groq Whisper（每日免費 8 小時）將整堂課錄音轉為帶時間戳的繁體中文逐字稿。",
+                        text = "使用 Groq Whisper 將課堂錄音轉為帶時間戳的繁體中文逐字稿。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -518,6 +591,8 @@ private fun TranscriptReadTabContent(
         return
     }
 
+    var searchExpanded by remember { mutableStateOf(false) }
+
     val segments = remember(recording.transcriptText) {
         MarkdownSummaryParser.parseTranscriptSegments(recording.transcriptText)
     }
@@ -527,51 +602,52 @@ private fun TranscriptReadTabContent(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Text(
+                text = "共 ${recording.transcriptText.length} 字 · ${segments.size} 段",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(onClick = {
+                searchExpanded = !searchExpanded
+                if (!searchExpanded) onSearchQueryChange("")
+            }) {
+                Icon(Icons.Rounded.Search, contentDescription = "搜尋逐字稿")
+            }
+            IconButton(onClick = { onCopyTranscript(recording.transcriptText) }) {
+                Icon(Icons.Rounded.ContentCopy, contentDescription = "複製逐字稿")
+            }
+        }
+
+        AnimatedVisibility(visible = searchExpanded) {
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchQueryChange,
                 placeholder = { Text("搜尋逐字稿關鍵字…") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { onSearchQueryChange("") }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清除")
+                    IconButton(onClick = {
+                        if (searchQuery.isNotEmpty()) {
+                            onSearchQueryChange("")
+                        } else {
+                            searchExpanded = false
                         }
+                    }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "關閉搜尋")
                     }
                 },
                 singleLine = true,
                 shape = RectangleShape,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = { onCopyTranscript(recording.transcriptText) },
-                    shape = RectangleShape,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("複製逐字稿")
-                }
-                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
-                    OutlinedButton(
-                        onClick = onRetranscribe,
-                        enabled = !isAiBusy,
-                        shape = RectangleShape
-                    ) {
-                        Text("重新轉字")
-                    }
-                }
-            }
         }
 
         HorizontalDivider()

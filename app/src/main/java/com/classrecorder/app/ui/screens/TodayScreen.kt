@@ -18,16 +18,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,12 +42,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.classrecorder.app.data.db.RecordingEntity
 import com.classrecorder.app.data.db.RecordingStatus
@@ -77,9 +74,8 @@ fun TodayScreen(
     onTogglePlayRecording: (RecordingEntity) -> Unit,
     onRunRecordingAi: (RecordingEntity) -> Unit,
     onEditRecordingNotes: (RecordingEntity) -> Unit,
-    onShareRecording: (RecordingEntity) -> Unit,
-    onDeleteRecording: (RecordingEntity) -> Unit,
     onGenerateDailyAiSummary: () -> Unit,
+    onOpenDailyDetail: () -> Unit,
     onOpenAiExport: () -> Unit,
     onGoToTimetable: () -> Unit,
     onGoToSettings: () -> Unit,
@@ -87,7 +83,6 @@ fun TodayScreen(
     modifier: Modifier = Modifier
 ) {
     var showManualDialog by remember { mutableStateOf(false) }
-    var pendingDeleteRecording by remember { mutableStateOf<RecordingEntity?>(null) }
 
     val completedTodayCount = uiState.todayRecordings.count { it.status == RecordingStatus.COMPLETED }
     val manualTodayRecordings = uiState.todayRecordings.filter { it.periodId == null }
@@ -96,6 +91,7 @@ fun TodayScreen(
         .groupBy { it.periodId!! }
     val isAiDayBusy = uiState.todayDateIso in uiState.aiJobState.summarizingDates
     val aiDayStatus = uiState.aiJobState.dateStatusMap[uiState.todayDateIso]
+    val summaryText = uiState.todaySummary?.summaryText.orEmpty()
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -140,32 +136,27 @@ fun TodayScreen(
             )
         }
 
-        item {
-            AfterSchoolSummaryCard(
-                completedCount = completedTodayCount,
-                summaryTitle = uiState.todaySummary?.title ?: "",
-                summaryText = uiState.todaySummary?.summaryText ?: "",
-                isAiDayBusy = isAiDayBusy,
-                aiDayStatus = aiDayStatus,
-                onGenerateDailyAiSummary = onGenerateDailyAiSummary,
-                onOpenExport = onOpenAiExport
-            )
+        if (completedTodayCount > 0 || summaryText.isNotBlank()) {
+            item {
+                AfterSchoolSummaryCard(
+                    completedCount = completedTodayCount,
+                    summaryTitle = uiState.todaySummary?.title ?: "",
+                    summaryText = summaryText,
+                    isAiDayBusy = isAiDayBusy,
+                    aiDayStatus = aiDayStatus,
+                    onGenerateDailyAiSummary = onGenerateDailyAiSummary,
+                    onOpenDetail = onOpenDailyDetail,
+                    onOpenExport = onOpenAiExport
+                )
+            }
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "今日時間軸",
-                    style = MaterialTheme.typography.titleMedium
-                )
-                TextButton(onClick = onGoToTimetable, shape = RectangleShape) {
-                    Text("調整課表")
-                }
-            }
+            Text(
+                text = "今日時間軸",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 2.dp)
+            )
         }
 
         if (uiState.todayScheduledSlots.isEmpty() && manualTodayRecordings.isEmpty()) {
@@ -193,9 +184,7 @@ fun TodayScreen(
                 onStartSlotNow = { onStartSlotNow(slotInstance) },
                 onTogglePlay = onTogglePlayRecording,
                 onRunAiSummary = onRunRecordingAi,
-                onEditNotes = onEditRecordingNotes,
-                onShare = onShareRecording,
-                onDelete = { pendingDeleteRecording = it }
+                onEditNotes = onEditRecordingNotes
             )
         }
 
@@ -220,9 +209,7 @@ fun TodayScreen(
                     aiStatusText = uiState.aiJobState.recordingStatusMap[rec.id],
                     onTogglePlay = { onTogglePlayRecording(rec) },
                     onRunAiSummary = { onRunRecordingAi(rec) },
-                    onEditNotes = { onEditRecordingNotes(rec) },
-                    onShare = { onShareRecording(rec) },
-                    onDelete = { pendingDeleteRecording = rec }
+                    onEditNotes = { onEditRecordingNotes(rec) }
                 )
             }
         }
@@ -235,32 +222,6 @@ fun TodayScreen(
                 onStartManual(label)
             },
             onDismiss = { showManualDialog = false }
-        )
-    }
-
-    pendingDeleteRecording?.let { rec ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteRecording = null },
-            shape = RectangleShape,
-            title = { Text("刪除錄音？") },
-            text = { Text("確定要刪除「${rec.courseName.ifBlank { rec.periodName }}」？") },
-            confirmButton = {
-                Button(
-                    shape = RectangleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    onClick = {
-                        onDeleteRecording(rec)
-                        pendingDeleteRecording = null
-                    }
-                ) {
-                    Text("刪除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDeleteRecording = null }, shape = RectangleShape) {
-                    Text("取消")
-                }
-            }
         )
     }
 }
@@ -504,38 +465,51 @@ private fun AfterSchoolSummaryCard(
     isAiDayBusy: Boolean,
     aiDayStatus: String?,
     onGenerateDailyAiSummary: () -> Unit,
+    onOpenDetail: () -> Unit,
     onOpenExport: () -> Unit
 ) {
     Surface(
         shape = RectangleShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (summaryText.isNotBlank()) Modifier.clickable(onClick = onOpenDetail) else Modifier
+            )
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = if (summaryTitle.isNotBlank()) "今日總結 · $summaryTitle" else "今日總結",
-                style = MaterialTheme.typography.titleMedium
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (summaryTitle.isNotBlank()) "今日總結 · $summaryTitle" else "今日總結",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = onOpenExport, shape = RectangleShape) {
+                    Text("更多")
+                }
+            }
+
             if (summaryText.isNotBlank()) {
                 val preview = rememberCompactSummaryPreview(summaryText)
                 Text(
                     text = preview,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 4,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
-            } else if (completedCount > 0) {
-                Text(
-                    text = "今日已完成 $completedCount 段錄音。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -558,11 +532,13 @@ private fun AfterSchoolSummaryCard(
                         Text(if (summaryText.isNotBlank()) "AI 重整今日" else "AI 總結今日")
                     }
                 }
-                FilledTonalButton(
-                    onClick = onOpenExport,
-                    shape = RectangleShape
-                ) {
-                    Text(if (summaryText.isNotBlank()) "編輯／匯出" else "匯出／手寫")
+                if (summaryText.isNotBlank()) {
+                    FilledTonalButton(
+                        onClick = onOpenDetail,
+                        shape = RectangleShape
+                    ) {
+                        Text("閱讀全文")
+                    }
                 }
             }
         }
@@ -614,32 +590,50 @@ private fun ScheduledSlotTimelineCard(
     onStartSlotNow: () -> Unit,
     onTogglePlay: (RecordingEntity) -> Unit,
     onRunAiSummary: (RecordingEntity) -> Unit,
-    onEditNotes: (RecordingEntity) -> Unit,
-    onShare: (RecordingEntity) -> Unit,
-    onDelete: (RecordingEntity) -> Unit
+    onEditNotes: (RecordingEntity) -> Unit
 ) {
     val now = ZonedDateTime.now()
     val isPast = !now.isBefore(slotInstance.effectiveEnd)
     val isCurrent = !now.isBefore(slotInstance.effectiveStart) && now.isBefore(slotInstance.effectiveEnd)
     val tagColor = CourseTagColors[slotInstance.slot.colorTag.mod(CourseTagColors.size)]
     val isLiveNow = recordings.any { it.id == activeRecordingId }
-    val hasCompleted = recordings.any { it.status == RecordingStatus.COMPLETED }
+    val isQuietPastEmpty = isPast && recordings.isEmpty() && !isLiveNow
 
-    val statusText = when {
-        isLiveNow -> "錄音中"
-        slotInstance.isSkipped -> "已跳過"
-        hasCompleted -> "已錄 ${recordings.count { it.status == RecordingStatus.COMPLETED }} 段"
-        isCurrent -> "進行中"
-        isPast -> "已結束"
-        else -> "待錄音"
-    }
-
-    val statusBg = when {
-        isLiveNow -> MaterialTheme.colorScheme.errorContainer
-        hasCompleted -> MaterialTheme.colorScheme.secondaryContainer
-        slotInstance.isSkipped -> MaterialTheme.colorScheme.surfaceVariant
-        isCurrent -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+    if (isQuietPastEmpty) {
+        Surface(
+            shape = RectangleShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            modifier = Modifier
+                .fillMaxWidth()
+                .alpha(0.65f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(MaterialTheme.colorScheme.outline)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "${slotInstance.period.name} · ${slotInstance.displayTitle}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = if (slotInstance.isSkipped) "已跳過" else slotInstance.timeRangeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
     }
 
     Surface(
@@ -653,7 +647,7 @@ private fun ScheduledSlotTimelineCard(
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -676,22 +670,45 @@ private fun ScheduledSlotTimelineCard(
                         style = MaterialTheme.typography.titleMedium
                     )
                 }
-                Surface(
-                    shape = RectangleShape,
-                    color = statusBg
-                ) {
-                    Text(
-                        text = statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+
+                when {
+                    isLiveNow -> {
+                        Surface(shape = RectangleShape, color = MaterialTheme.colorScheme.errorContainer) {
+                            Text(
+                                text = "錄音中",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    slotInstance.isSkipped -> {
+                        Surface(shape = RectangleShape, color = MaterialTheme.colorScheme.surfaceVariant) {
+                            Text(
+                                text = "已跳過",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    isCurrent -> {
+                        Surface(shape = RectangleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+                            Text(
+                                text = "進行中",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
             }
 
             if (!isPast && !isLiveNow) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isCurrent && !slotInstance.isSkipped) {
                         FilledTonalButton(
@@ -701,16 +718,20 @@ private fun ScheduledSlotTimelineCard(
                             Text("立即開錄")
                         }
                     }
-                    OutlinedButton(
+                    TextButton(
                         onClick = onToggleSkip,
                         shape = RectangleShape
                     ) {
-                        Text(if (slotInstance.isSkipped) "恢復" else "跳過")
+                        Text(if (slotInstance.isSkipped) "恢復排程" else "略過本節")
                     }
                 }
             }
 
             recordings.forEach { rec ->
+                HorizontalDivider(
+                    modifier = Modifier.padding(top = 4.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant
+                )
                 RecordingInlineRow(
                     recording = rec,
                     isCurrentlyRecording = (rec.id == activeRecordingId),
@@ -719,9 +740,7 @@ private fun ScheduledSlotTimelineCard(
                     aiStatusText = aiStatusMap[rec.id],
                     onTogglePlay = { onTogglePlay(rec) },
                     onRunAiSummary = { onRunAiSummary(rec) },
-                    onEditNotes = { onEditNotes(rec) },
-                    onShare = { onShare(rec) },
-                    onDelete = { onDelete(rec) }
+                    onEditNotes = { onEditNotes(rec) }
                 )
             }
         }
@@ -737,17 +756,17 @@ fun RecordingItemCard(
     aiStatusText: String? = null,
     onTogglePlay: () -> Unit,
     onRunAiSummary: () -> Unit = {},
-    onEditNotes: () -> Unit,
-    onShare: () -> Unit,
-    onDelete: () -> Unit
+    onEditNotes: () -> Unit
 ) {
     Surface(
         shape = RectangleShape,
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onEditNotes)
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Column {
                 Text(
                     text = "${recording.periodName} · ${AiExportFormatter.formatRecordingTimeRange(recording)}",
@@ -759,6 +778,7 @@ fun RecordingItemCard(
                     style = MaterialTheme.typography.titleMedium
                 )
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             RecordingInlineRow(
                 recording = recording,
                 isCurrentlyRecording = isCurrentlyRecording,
@@ -767,9 +787,7 @@ fun RecordingItemCard(
                 aiStatusText = aiStatusText,
                 onTogglePlay = onTogglePlay,
                 onRunAiSummary = onRunAiSummary,
-                onEditNotes = onEditNotes,
-                onShare = onShare,
-                onDelete = onDelete
+                onEditNotes = onEditNotes
             )
         }
     }
@@ -784,174 +802,138 @@ fun RecordingInlineRow(
     aiStatusText: String? = null,
     onTogglePlay: () -> Unit,
     onRunAiSummary: () -> Unit = {},
-    onEditNotes: () -> Unit,
-    onShare: () -> Unit,
-    onDelete: () -> Unit
+    onEditNotes: () -> Unit
 ) {
-    Surface(
-        shape = RectangleShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onEditNotes)
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
-                    IconButton(onClick = onTogglePlay, modifier = Modifier.size(34.dp)) {
+            if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) "暫停" else "播放",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            val meta = buildString {
+                when {
+                    isCurrentlyRecording -> append("錄音中")
+                    recording.status == RecordingStatus.FAILED -> append("錄音失敗")
+                    else -> append(FilenameHelper.formatDuration(recording.durationMs))
+                }
+                if (recording.classNote.isNotBlank() || recording.homeworkNote.isNotBlank()) {
+                    append(" · 含筆記")
+                }
+            }
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = if (recording.status == RecordingStatus.FAILED) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                modifier = Modifier.weight(1f)
+            )
+
+            if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
+                if (isAiBusy) {
+                    CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(horizontal = 7.dp)
+                            .size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else if (recording.aiTranscriptOrSummary.isBlank()) {
+                    IconButton(onClick = onRunAiSummary, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "暫停" else "播放",
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "AI 摘要",
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    val info = when {
-                        isCurrentlyRecording -> "錄音中"
-                        recording.status == RecordingStatus.FAILED -> "錄音失敗"
-                        else -> "${FilenameHelper.formatDuration(recording.durationMs)} · ${FilenameHelper.formatFileSize(recording.fileSizeBytes)}"
-                    }
-                    Text(
-                        text = info,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
+                } else {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
+                }
+            } else if (!isCurrentlyRecording) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (isAiBusy && !aiStatusText.isNullOrBlank()) {
+            Text(
+                text = aiStatusText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+
+        val hasPreviewContent = recording.homeworkNote.isNotBlank() ||
+            recording.aiTranscriptOrSummary.isNotBlank() ||
+            recording.classNote.isNotBlank() ||
+            recording.transcriptText.isNotBlank()
+
+        if (hasPreviewContent) {
+            Column(
+                modifier = Modifier.padding(start = 6.dp, end = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (recording.homeworkNote.isNotBlank()) {
                     Text(
-                        text = recording.fileName,
+                        text = "作業：${recording.homeworkNote}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (recording.aiTranscriptOrSummary.isNotBlank()) {
+                    val previewBody = rememberCompactSummaryPreview(recording.aiTranscriptOrSummary)
+                    Text(
+                        text = previewBody,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (recording.classNote.isNotBlank()) {
+                    Text(
+                        text = recording.classNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (recording.transcriptText.isNotBlank()) {
+                    Text(
+                        text = "已轉逐字稿（點此閱讀或整理重點）",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                }
-                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
-                    if (isAiBusy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(horizontal = 7.dp)
-                                .size(18.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        IconButton(onClick = onRunAiSummary, modifier = Modifier.size(32.dp)) {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "AI 摘要",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-                IconButton(onClick = onEditNotes, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Rounded.EditNote,
-                        contentDescription = "筆記",
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-                if (!isCurrentlyRecording && recording.status == RecordingStatus.COMPLETED) {
-                    IconButton(onClick = onShare, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = "分享"
-                        )
-                    }
-                }
-                if (!isCurrentlyRecording) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "刪除",
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                }
-            }
-
-            if (isAiBusy && !aiStatusText.isNullOrBlank()) {
-                Text(
-                    text = aiStatusText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                )
-            }
-
-            if (recording.classNote.isNotBlank() ||
-                recording.homeworkNote.isNotBlank() ||
-                recording.aiTranscriptOrSummary.isNotBlank() ||
-                recording.transcriptText.isNotBlank()
-            ) {
-                Column(
-                    modifier = Modifier.padding(start = 6.dp, end = 6.dp, bottom = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    if (recording.classNote.isNotBlank()) {
-                        Text(
-                            text = "筆記：${recording.classNote}",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (recording.homeworkNote.isNotBlank()) {
-                        Text(
-                            text = "作業：${recording.homeworkNote}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (recording.aiTranscriptOrSummary.isNotBlank()) {
-                        val previewBody = rememberCompactSummaryPreview(recording.aiTranscriptOrSummary)
-                        val primaryColor = MaterialTheme.colorScheme.primary
-                        val taggedPreview = remember(previewBody, primaryColor) {
-                            buildAnnotatedString {
-                                withStyle(
-                                    SpanStyle(
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = primaryColor
-                                    )
-                                ) {
-                                    append("摘要：")
-                                }
-                                append(previewBody)
-                            }
-                        }
-                        Text(
-                            text = taggedPreview,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 4,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val txHint = if (recording.transcriptText.isNotBlank()) {
-                            " · 含逐字稿（${recording.transcriptText.length} 字）"
-                        } else {
-                            ""
-                        }
-                        Text(
-                            text = "點擊閱讀完整重點整理$txHint",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else if (recording.transcriptText.isNotBlank()) {
-                        Text(
-                            text = "已轉逐字稿（${recording.transcriptText.length} 字 · 點擊閱讀或整理重點）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
         }

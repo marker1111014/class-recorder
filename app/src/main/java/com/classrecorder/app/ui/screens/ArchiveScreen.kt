@@ -4,8 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -138,7 +136,6 @@ fun ArchiveScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DayGroupCard(
     group: DayArchiveGroup,
@@ -146,10 +143,10 @@ private fun DayGroupCard(
     onClick: () -> Unit
 ) {
     val completedCount = group.recordings.count { it.status == RecordingStatus.COMPLETED }
-    val courseLabels = group.recordings
+    val courseNames = group.recordings
         .map { it.courseName.ifBlank { it.periodName } }
         .distinct()
-        .take(5)
+        .joinToString(" · ")
 
     Surface(
         shape = RectangleShape,
@@ -161,7 +158,7 @@ private fun DayGroupCard(
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -181,17 +178,26 @@ private fun DayGroupCard(
                             ) {
                                 Text(
                                     text = "今日",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
+                    val meta = buildString {
+                        if (courseNames.isNotBlank()) {
+                            append(courseNames)
+                            append(" · ")
+                        }
+                        append("$completedCount 段 · ${FilenameHelper.formatDuration(group.totalDurationMs)}")
+                    }
                     Text(
-                        text = "$completedCount 段 · ${FilenameHelper.formatDuration(group.totalDurationMs)} · ${FilenameHelper.formatFileSize(group.totalSizeBytes)}",
+                        text = meta,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 Icon(
@@ -201,45 +207,26 @@ private fun DayGroupCard(
                 )
             }
 
-            if (courseLabels.isNotEmpty()) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    courseLabels.forEach { label ->
-                        AssistChip(
-                            onClick = onClick,
-                            shape = RectangleShape,
-                            label = { Text(label, maxLines = 1) }
-                        )
-                    }
-                }
-            }
-
             if (group.summary != null && group.summary.summaryText.isNotBlank()) {
-                Surface(
-                    shape = RectangleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp)) {
-                        if (group.summary.title.isNotBlank()) {
-                            Text(
-                                text = group.summary.title,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        val preview = rememberCompactSummaryPreview(group.summary.summaryText)
-                        Text(
-                            text = preview,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (group.summary.title.isNotBlank()) {
+                    Text(
+                        text = group.summary.title,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
+                val preview = rememberCompactSummaryPreview(group.summary.summaryText)
+                Text(
+                    text = preview,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

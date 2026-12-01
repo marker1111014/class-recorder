@@ -1,26 +1,32 @@
 package com.classrecorder.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -39,12 +45,13 @@ import androidx.compose.ui.unit.dp
 fun AiExportSheet(
     dateIso: String,
     recordingCount: Int,
-    generatedPromptPreview: String,
     initialSummaryTitle: String,
     initialSummaryText: String,
     isAiDayBusy: Boolean = false,
     aiDayStatus: String? = null,
     onGenerateDailyAiSummary: () -> Unit = {},
+    onShareTextReport: () -> Unit = {},
+    onCopyTextReport: () -> Unit = {},
     onCopyPrompt: () -> Unit,
     onShareAllAudioAndPrompt: () -> Unit,
     onShareZipBundle: () -> Unit,
@@ -55,6 +62,7 @@ fun AiExportSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var summaryTitle by remember(dateIso, initialSummaryTitle) { mutableStateOf(initialSummaryTitle) }
     var summaryText by remember(dateIso, initialSummaryText) { mutableStateOf(initialSummaryText) }
+    var showAdvancedExport by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -71,7 +79,7 @@ fun AiExportSheet(
         ) {
             Column {
                 Text(
-                    text = "AI 總結與匯出",
+                    text = "今日總結與匯出",
                     style = MaterialTheme.typography.titleLarge
                 )
                 Text(
@@ -100,68 +108,31 @@ fun AiExportSheet(
                 }
             }
 
-            OutlinedButton(
-                onClick = onShareAllAudioAndPrompt,
-                enabled = recordingCount > 0,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RectangleShape
-            ) {
-                Text("分享今日音檔與提示詞")
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 FilledTonalButton(
-                    onClick = onCopyPrompt,
+                    onClick = onShareTextReport,
                     modifier = Modifier.weight(1f),
                     shape = RectangleShape
                 ) {
-                    Text("複製提示詞")
+                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("分享文字")
                 }
                 FilledTonalButton(
-                    onClick = onShareZipBundle,
-                    enabled = recordingCount > 0,
+                    onClick = onCopyTextReport,
                     modifier = Modifier.weight(1f),
                     shape = RectangleShape
                 ) {
-                    Text("匯出 ZIP")
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("複製報告")
                 }
             }
 
-            OutlinedButton(
-                onClick = onExportToDownloads,
-                enabled = recordingCount > 0,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RectangleShape
-            ) {
-                Text("存至下載 / ClassRecorder/$dateIso")
-            }
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                shape = RectangleShape,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = "提示詞預覽",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = generatedPromptPreview,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 6
-                    )
-                }
-            }
-
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -169,7 +140,7 @@ fun AiExportSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "今日總結",
+                    text = "編輯當日總結",
                     style = MaterialTheme.typography.titleSmall
                 )
                 if (isAiDayBusy && !aiDayStatus.isNullOrBlank()) {
@@ -209,6 +180,70 @@ fun AiExportSheet(
                 shape = RectangleShape
             ) {
                 Text("儲存總結")
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(top = 4.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showAdvancedExport = !showAdvancedExport }
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "檔案備份與外部 AI 匯出",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+                Icon(
+                    imageVector = if (showAdvancedExport) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            AnimatedVisibility(visible = showAdvancedExport) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onShareZipBundle,
+                            enabled = recordingCount > 0,
+                            modifier = Modifier.weight(1f),
+                            shape = RectangleShape
+                        ) {
+                            Text("匯出 ZIP")
+                        }
+                        OutlinedButton(
+                            onClick = onCopyPrompt,
+                            modifier = Modifier.weight(1f),
+                            shape = RectangleShape
+                        ) {
+                            Text("複製提示詞")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onExportToDownloads,
+                        enabled = recordingCount > 0,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RectangleShape
+                    ) {
+                        Text("存至下載 / ClassRecorder/$dateIso")
+                    }
+                    OutlinedButton(
+                        onClick = onShareAllAudioAndPrompt,
+                        enabled = recordingCount > 0,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RectangleShape
+                    ) {
+                        Text("分享音檔與外部提示詞")
+                    }
+                }
             }
         }
     }

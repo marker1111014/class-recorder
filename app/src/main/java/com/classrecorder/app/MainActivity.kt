@@ -244,6 +244,10 @@ private fun ClassRecorderRoot(
                 )
             },
             onShare = { viewModel.shareSingleRecording(editingNoteRecording) },
+            onDelete = {
+                editingNoteRecordingId = null
+                viewModel.deleteRecording(editingNoteRecording)
+            },
             onRunAiSummary = { viewModel.summarizeSingleRecording(editingNoteRecording.id) },
             onRetranscribeAndSummarize = {
                 viewModel.summarizeSingleRecording(editingNoteRecording.id, forceRetranscribe = true)
@@ -283,8 +287,6 @@ private fun ClassRecorderRoot(
             },
             onRunRecordingAi = { rec -> viewModel.summarizeSingleRecording(rec.id) },
             onEditRecordingNotes = { editingNoteRecordingId = it.id },
-            onShareRecording = { viewModel.shareSingleRecording(it) },
-            onDeleteRecording = { viewModel.deleteRecording(it) },
             snackbarHost = snackbarHostContent,
             bottomBar = playerBarContent
         )
@@ -339,9 +341,8 @@ private fun ClassRecorderRoot(
                     },
                     onRunRecordingAi = { rec -> viewModel.summarizeSingleRecording(rec.id) },
                     onEditRecordingNotes = { editingNoteRecordingId = it.id },
-                    onShareRecording = { viewModel.shareSingleRecording(it) },
-                    onDeleteRecording = { viewModel.deleteRecording(it) },
                     onGenerateDailyAiSummary = { viewModel.summarizeDay(uiState.todayDateIso) },
+                    onOpenDailyDetail = { detailDateIso = uiState.todayDateIso },
                     onOpenAiExport = { aiExportDateIso = uiState.todayDateIso },
                     onGoToTimetable = { selectedTabIndex = AppTab.TIMETABLE.ordinal },
                     onGoToSettings = { selectedTabIndex = AppTab.SETTINGS.ordinal },
@@ -357,7 +358,6 @@ private fun ClassRecorderRoot(
                     onQuickPaintSlot = { dow, periodId, courseName, classroom, colorTag, eraseMode ->
                         viewModel.quickPaintTimetableSlot(dow, periodId, courseName, classroom, colorTag, eraseMode)
                     },
-                    onApplySampleMorning34 = { viewModel.applySampleMorning34Schedule() },
                     onSavePeriod = { viewModel.savePeriod(it) },
                     onDeletePeriod = { viewModel.deletePeriod(it) },
                     onApplyUniversityPreset = { viewModel.applyUniversityPeriodPreset() },
@@ -402,17 +402,17 @@ private fun ClassRecorderRoot(
         val recordingsCount = dayGroup?.recordings?.count { it.status == com.classrecorder.app.data.db.RecordingStatus.COMPLETED }
             ?: uiState.todayRecordings.count { it.dateIso == dateIso && it.status == com.classrecorder.app.data.db.RecordingStatus.COMPLETED }
         val existingSummary = dayGroup?.summary ?: if (dateIso == uiState.todayDateIso) uiState.todaySummary else null
-        val promptPreview = viewModel.buildAiPromptForDate(dateIso)
 
         AiExportSheet(
             dateIso = dateIso,
             recordingCount = recordingsCount,
-            generatedPromptPreview = promptPreview,
             initialSummaryTitle = existingSummary?.title ?: "",
             initialSummaryText = existingSummary?.summaryText ?: "",
             isAiDayBusy = dateIso in uiState.aiJobState.summarizingDates,
             aiDayStatus = uiState.aiJobState.dateStatusMap[dateIso],
             onGenerateDailyAiSummary = { viewModel.summarizeDay(dateIso) },
+            onShareTextReport = { viewModel.shareDailyTextSummary(dateIso) },
+            onCopyTextReport = { viewModel.copyMarkdownReportToClipboard(dateIso) },
             onCopyPrompt = { viewModel.copyAiPromptToClipboard(dateIso) },
             onShareAllAudioAndPrompt = { viewModel.shareAllAudioForDate(dateIso) },
             onShareZipBundle = { viewModel.shareDailyZipBundle(dateIso) },

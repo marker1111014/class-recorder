@@ -18,26 +18,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
@@ -60,8 +51,6 @@ fun DailySummaryDetailScreen(
     onTogglePlayRecording: (RecordingEntity) -> Unit,
     onRunRecordingAi: (RecordingEntity) -> Unit,
     onEditRecordingNotes: (RecordingEntity) -> Unit,
-    onShareRecording: (RecordingEntity) -> Unit,
-    onDeleteRecording: (RecordingEntity) -> Unit,
     snackbarHost: @Composable () -> Unit = {},
     bottomBar: @Composable () -> Unit = {}
 ) {
@@ -71,7 +60,6 @@ fun DailySummaryDetailScreen(
     val recordings = group?.recordings ?: emptyList()
     val summary = group?.summary
     val dow = group?.dayOfWeek ?: 1
-    var pendingDelete by remember { mutableStateOf<RecordingEntity?>(null) }
     val completedCount = recordings.count { it.status == RecordingStatus.COMPLETED }
     val isAiDayBusy = dateIso in uiState.aiJobState.summarizingDates
     val aiDayStatus = uiState.aiJobState.dateStatusMap[dateIso]
@@ -101,7 +89,7 @@ fun DailySummaryDetailScreen(
                         Icon(Icons.Rounded.ContentCopy, contentDescription = "複製報告")
                     }
                     IconButton(onClick = onOpenAiExport) {
-                        Icon(Icons.Rounded.Share, contentDescription = "匯出")
+                        Icon(Icons.Rounded.Share, contentDescription = "編輯與匯出")
                     }
                 }
             )
@@ -123,21 +111,12 @@ fun DailySummaryDetailScreen(
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = summary?.title?.takeIf { it.isNotBlank() } ?: "當日總結",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            TextButton(onClick = onOpenAiExport, shape = RectangleShape) {
-                                Text("編輯／匯出")
-                            }
-                        }
+                        Text(
+                            text = summary?.title?.takeIf { it.isNotBlank() } ?: "當日總結",
+                            style = MaterialTheme.typography.titleMedium
+                        )
 
                         if (summary != null && summary.summaryText.isNotBlank()) {
                             RichSummaryContent(
@@ -146,33 +125,22 @@ fun DailySummaryDetailScreen(
                             )
                         }
 
-                        Row(
+                        Button(
+                            onClick = onGenerateDailyAiSummary,
+                            enabled = completedCount > 0 && !isAiDayBusy,
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            shape = RectangleShape
                         ) {
-                            Button(
-                                onClick = onGenerateDailyAiSummary,
-                                enabled = completedCount > 0 && !isAiDayBusy,
-                                modifier = Modifier.weight(1f),
-                                shape = RectangleShape
-                            ) {
-                                if (isAiDayBusy) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(aiDayStatus?.take(12) ?: "AI 整理中")
-                                } else {
-                                    Text(if (summary?.summaryText.isNullOrBlank()) "AI 一鍵總結" else "AI 重整今日")
-                                }
-                            }
-                            FilledTonalButton(
-                                onClick = onOpenAiExport,
-                                shape = RectangleShape
-                            ) {
-                                Text("匯出")
+                            if (isAiDayBusy) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(aiDayStatus?.take(14) ?: "AI 整理中")
+                            } else {
+                                Text(if (summary?.summaryText.isNullOrBlank()) "AI 一鍵總結" else "AI 重整今日")
                             }
                         }
                     }
@@ -198,37 +166,9 @@ fun DailySummaryDetailScreen(
                     aiStatusText = uiState.aiJobState.recordingStatusMap[rec.id],
                     onTogglePlay = { onTogglePlayRecording(rec) },
                     onRunAiSummary = { onRunRecordingAi(rec) },
-                    onEditNotes = { onEditRecordingNotes(rec) },
-                    onShare = { onShareRecording(rec) },
-                    onDelete = { pendingDelete = rec }
+                    onEditNotes = { onEditRecordingNotes(rec) }
                 )
             }
         }
-    }
-
-    pendingDelete?.let { rec ->
-        AlertDialog(
-            onDismissRequest = { pendingDelete = null },
-            shape = RectangleShape,
-            title = { Text("刪除錄音？") },
-            text = { Text("確定要刪除「${rec.courseName.ifBlank { rec.periodName }}」？") },
-            confirmButton = {
-                Button(
-                    shape = RectangleShape,
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                    onClick = {
-                        onDeleteRecording(rec)
-                        pendingDelete = null
-                    }
-                ) {
-                    Text("刪除")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingDelete = null }, shape = RectangleShape) {
-                    Text("取消")
-                }
-            }
-        )
     }
 }
