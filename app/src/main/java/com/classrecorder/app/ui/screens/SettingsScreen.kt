@@ -424,13 +424,13 @@ private fun AiConfigSettingsCard(
                     )
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("whisper-large-v3-turbo", "whisper-large-v3").forEach { modelId ->
+                        listOf("whisper-large-v3", "whisper-large-v3-turbo").forEach { modelId ->
                             FilterChip(
                                 selected = (whisperModelDraft == modelId),
                                 onClick = { whisperModelDraft = modelId },
                                 shape = RectangleShape,
                                 label = {
-                                    Text(if (modelId.endsWith("turbo")) "v3-turbo（快）" else "v3（精準）")
+                                    Text(if (modelId == "whisper-large-v3") "v3（精準・推薦）" else "v3-turbo（極速）")
                                 }
                             )
                         }

@@ -109,7 +109,7 @@ data class UserSettings(
         get() = groqApiKey.trim().isNotEmpty() && effectiveLlmApiKey.isNotEmpty()
 
     companion object {
-        const val DEFAULT_WHISPER_MODEL = "whisper-large-v3-turbo"
+        const val DEFAULT_WHISPER_MODEL = "whisper-large-v3"
         const val DEFAULT_AI_PROMPT_TEMPLATE = """請根據我今天附上的各節課堂錄音檔與上課筆記，用繁體中文幫我整理一份「今日課堂與生活總結」：
 
 1. 【今日時間軸總覽】依節次與時間順序列出今天上了什麼課、發生了什麼事。

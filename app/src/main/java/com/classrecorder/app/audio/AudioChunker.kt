@@ -13,8 +13,13 @@ object AudioChunker {
 
     const val DEFAULT_MAX_BYTES = 23L * 1024L * 1024L
 
+    data class AudioChunk(
+        val file: File,
+        val offsetSeconds: Int
+    )
+
     data class SplitResult(
-        val files: List<File>,
+        val chunks: List<AudioChunk>,
         val tempFiles: List<File>
     ) {
         fun cleanupTemps() {
@@ -34,12 +39,12 @@ object AudioChunker {
         maxBytes: Long = DEFAULT_MAX_BYTES
     ): SplitResult {
         if (!inputFile.exists() || inputFile.length() <= maxBytes) {
-            return SplitResult(files = listOf(inputFile), tempFiles = emptyList())
+            return SplitResult(chunks = listOf(AudioChunk(inputFile, 0)), tempFiles = emptyList())
         }
 
         val durationMs = readDurationMs(inputFile)
         if (durationMs <= 10_000L) {
-            return SplitResult(files = listOf(inputFile), tempFiles = emptyList())
+            return SplitResult(chunks = listOf(AudioChunk(inputFile, 0)), tempFiles = emptyList())
         }
 
         val partsCount = ceil(inputFile.length().toDouble() / maxBytes.toDouble())
@@ -49,7 +54,7 @@ object AudioChunker {
         val sliceUs = (totalDurationUs / partsCount).coerceAtLeast(1_000_000L)
 
         workDir.mkdirs()
-        val outputFiles = mutableListOf<File>()
+        val outputChunks = mutableListOf<AudioChunk>()
         val createdTemps = mutableListOf<File>()
 
         return try {
@@ -58,19 +63,19 @@ object AudioChunker {
                 val endUs = if (partIdx == partsCount - 1) Long.MAX_VALUE else (partIdx + 1) * sliceUs
                 val outFile = File(workDir, "${inputFile.nameWithoutExtension}_part${partIdx + 1}.m4a")
                 if (extractAudioSlice(inputFile, outFile, startUs, endUs)) {
-                    outputFiles.add(outFile)
+                    outputChunks.add(AudioChunk(outFile, (startUs / 1_000_000L).toInt()))
                     createdTemps.add(outFile)
                 }
             }
-            if (outputFiles.isEmpty()) {
+            if (outputChunks.isEmpty()) {
                 createdTemps.forEach { runCatching { it.delete() } }
-                SplitResult(files = listOf(inputFile), tempFiles = emptyList())
+                SplitResult(chunks = listOf(AudioChunk(inputFile, 0)), tempFiles = emptyList())
             } else {
-                SplitResult(files = outputFiles, tempFiles = createdTemps)
+                SplitResult(chunks = outputChunks, tempFiles = createdTemps)
             }
         } catch (_: Exception) {
             createdTemps.forEach { runCatching { it.delete() } }
-            SplitResult(files = listOf(inputFile), tempFiles = emptyList())
+            SplitResult(chunks = listOf(AudioChunk(inputFile, 0)), tempFiles = emptyList())
         }
     }
 

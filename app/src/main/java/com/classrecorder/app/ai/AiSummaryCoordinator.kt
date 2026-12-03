@@ -249,37 +249,32 @@ class AiSummaryCoordinator(
 
         val chunkDir = File(context.cacheDir, "ai_chunks/${rec.id}")
         val split = AudioChunker.splitM4aIfNeeded(audioFile, chunkDir)
-        val hint = listOf(rec.courseName, rec.classNote.take(60))
-            .filter { it.isNotBlank() }
-            .joinToString(" ")
+        val hint = rec.courseName.ifBlank { rec.periodName }
 
         return try {
             val parts = mutableListOf<String>()
-            split.files.forEachIndexed { idx, chunkFile ->
-                val prefix = if (split.files.size > 1) {
-                    "轉錄第 ${idx + 1}/${split.files.size} 段音檔…"
+            split.chunks.forEachIndexed { idx, chunk ->
+                val prefix = if (split.chunks.size > 1) {
+                    "轉錄第 ${idx + 1}/${split.chunks.size} 段音檔…"
                 } else {
                     "Groq Whisper 轉錄中…"
                 }
                 onStatus(prefix)
                 val partText = AiApiClient.transcribeWithGroqWhisper(
                     apiKey = groqKey,
-                    audioFile = chunkFile,
+                    audioFile = chunk.file,
                     model = settings.whisperModel,
                     promptHint = hint,
+                    timeOffsetSeconds = chunk.offsetSeconds,
                     onStatusUpdate = onStatus
                 )
                 if (partText.isNotBlank()) {
-                    if (split.files.size > 1) {
-                        parts.add("── 音檔分段 ${idx + 1}/${split.files.size} ──\n$partText")
-                    } else {
-                        parts.add(partText)
-                    }
+                    parts.add(partText)
                 }
             }
             val merged = parts.joinToString("\n\n").trim()
             if (merged.isEmpty()) {
-                throw IllegalStateException("音檔中未偵測到可轉錄的語音內容")
+                throw IllegalStateException("音檔音量過低或未偵測到清晰語音（請播放確認音檔，或於設定改用 Whisper v3 精準模式後再試）")
             }
             repository.updateRecordingTranscript(rec.id, merged)
             merged

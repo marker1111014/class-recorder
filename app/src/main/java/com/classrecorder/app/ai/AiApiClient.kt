@@ -2,6 +2,8 @@ package com.classrecorder.app.ai
 
 import com.classrecorder.app.data.prefs.AiLlmProvider
 import com.classrecorder.app.domain.TranscriptChunker
+import com.classrecorder.app.domain.WhisperSegment
+import com.classrecorder.app.domain.WhisperTranscriptCleaner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -13,7 +15,6 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.util.Locale
 
 class AiApiException(
     val statusCode: Int,
@@ -40,6 +41,7 @@ object AiApiClient {
         audioFile: File,
         model: String,
         promptHint: String = "",
+        timeOffsetSeconds: Int = 0,
         onStatusUpdate: ((String) -> Unit)? = null
     ): String = executeWithRateLimitRetry(onStatusUpdate = onStatusUpdate) {
         withContext(Dispatchers.IO) {
@@ -48,12 +50,8 @@ object AiApiClient {
             }
 
             val boundary = "----ClassRecorder${System.nanoTime()}"
-            val cleanModel = model.trim().ifBlank { "whisper-large-v3-turbo" }
-            val promptValue = if (promptHint.isNotBlank()) {
-                "以下是台灣大學課堂上課語音，請輸出繁體中文，專有名詞維持原文：${promptHint.take(120)}"
-            } else {
-                "以下是台灣課堂上課錄音，請以繁體中文轉錄。"
-            }
+            val cleanModel = model.trim().ifBlank { "whisper-large-v3" }
+            val promptValue = WhisperTranscriptCleaner.buildSafeWhisperPrompt(promptHint)
 
             val headerBytes = buildString {
                 fun appendField(name: String, value: String) {
@@ -64,6 +62,7 @@ object AiApiClient {
                 appendField("model", cleanModel)
                 appendField("response_format", "verbose_json")
                 appendField("language", "zh")
+                appendField("temperature", "0")
                 appendField("prompt", promptValue)
                 append("--").append(boundary).append("\r\n")
                 append("Content-Disposition: form-data; name=\"file\"; filename=\"")
@@ -108,7 +107,7 @@ object AiApiClient {
                     val retryAfter = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
                     throw AiApiException(code, extractErrorMessage(code, body, model), retryAfter)
                 }
-                parseWhisperResponse(body)
+                parseWhisperResponse(body, timeOffsetSeconds)
             } finally {
                 conn.disconnect()
             }
@@ -337,32 +336,30 @@ object AiApiClient {
         return stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 
-    internal fun parseWhisperResponse(jsonString: String): String {
+    internal fun parseWhisperResponse(jsonString: String, timeOffsetSeconds: Int = 0): String {
         val root = JSONObject(jsonString)
-        val segments = root.optJSONArray("segments")
-        if (segments != null && segments.length() > 0) {
-            val sb = StringBuilder()
-            var lastStampSecond = -60
-            for (i in 0 until segments.length()) {
-                val seg = segments.optJSONObject(i) ?: continue
-                val text = seg.optString("text", "").trim()
-                if (text.isEmpty()) continue
-                val startSec = seg.optDouble("start", 0.0).toInt().coerceAtLeast(0)
-                if (startSec - lastStampSecond >= 45 || sb.isEmpty()) {
-                    if (sb.isNotEmpty()) sb.append('\n')
-                    sb.append('[')
-                    sb.append(String.format(Locale.US, "%02d:%02d", startSec / 60, startSec % 60))
-                    sb.append("] ")
-                    lastStampSecond = startSec
-                } else {
-                    sb.append(' ')
+        val segmentsArr = root.optJSONArray("segments")
+        val segments = buildList {
+            if (segmentsArr != null) {
+                for (i in 0 until segmentsArr.length()) {
+                    val seg = segmentsArr.optJSONObject(i) ?: continue
+                    add(
+                        WhisperSegment(
+                            startSeconds = seg.optDouble("start", 0.0).toInt().coerceAtLeast(0),
+                            text = seg.optString("text", ""),
+                            noSpeechProb = seg.optDouble("no_speech_prob", 0.0),
+                            avgLogProb = seg.optDouble("avg_logprob", 0.0),
+                            compressionRatio = seg.optDouble("compression_ratio", 1.0)
+                        )
+                    )
                 }
-                sb.append(text)
             }
-            val formatted = sb.toString().trim()
-            if (formatted.isNotEmpty()) return formatted
         }
-        return root.optString("text", "").trim()
+        return WhisperTranscriptCleaner.cleanSegments(
+            segments = segments,
+            fallbackText = root.optString("text", ""),
+            timeOffsetSeconds = timeOffsetSeconds
+        )
     }
 
     internal fun parseOpenAiChatResponse(jsonString: String): String {

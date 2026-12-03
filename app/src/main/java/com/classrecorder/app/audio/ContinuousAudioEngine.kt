@@ -43,6 +43,10 @@ class ContinuousAudioEngine(
     @Volatile
     private var activeSampleRate: Int = 32000
 
+    @Volatile
+    private var idleConsecutiveZeroFrames: Int = 0
+
+    private val speechGain = SpeechGainProcessor()
     private val streamRequested = AtomicBoolean(false)
     private val pausedFlag = AtomicBoolean(false)
 
@@ -97,44 +101,50 @@ class ContinuousAudioEngine(
             }
 
             val candidates = buildSampleRateCandidates(quality.sampleRate)
+            val sourceCandidates = listOf(
+                MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                MediaRecorder.AudioSource.MIC
+            )
             var openedRecord: AudioRecord? = null
             var chosenRate = quality.sampleRate
             var lastError: Throwable? = null
 
-            for (rate in candidates) {
-                val minBuf = AudioRecord.getMinBufferSize(
-                    rate,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT
-                )
-                if (minBuf <= 0) continue
-
-                val bufferBytes = (minBuf * 4).coerceAtLeast((rate / 5) * 2)
-                try {
-                    @SuppressLint("MissingPermission")
-                    val candidate = AudioRecord(
-                        MediaRecorder.AudioSource.MIC,
+            outer@ for (source in sourceCandidates) {
+                for (rate in candidates) {
+                    val minBuf = AudioRecord.getMinBufferSize(
                         rate,
                         AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        bufferBytes
+                        AudioFormat.ENCODING_PCM_16BIT
                     )
-                    if (candidate.state != AudioRecord.STATE_INITIALIZED) {
-                        runCatching { candidate.release() }
-                        continue
+                    if (minBuf <= 0) continue
+
+                    val bufferBytes = (minBuf * 4).coerceAtLeast((rate / 5) * 2)
+                    try {
+                        @SuppressLint("MissingPermission")
+                        val candidate = AudioRecord(
+                            source,
+                            rate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            bufferBytes
+                        )
+                        if (candidate.state != AudioRecord.STATE_INITIALIZED) {
+                            runCatching { candidate.release() }
+                            continue
+                        }
+                        candidate.startRecording()
+                        if (candidate.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                            runCatching { candidate.stop() }
+                            runCatching { candidate.release() }
+                            lastError = IllegalStateException("系統拒絕在目前狀態啟動麥克風")
+                            continue
+                        }
+                        openedRecord = candidate
+                        chosenRate = rate
+                        break@outer
+                    } catch (e: Exception) {
+                        lastError = e
                     }
-                    candidate.startRecording()
-                    if (candidate.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                        runCatching { candidate.stop() }
-                        runCatching { candidate.release() }
-                        lastError = IllegalStateException("系統拒絕在目前狀態啟動麥克風")
-                        continue
-                    }
-                    openedRecord = candidate
-                    chosenRate = rate
-                    break
-                } catch (e: Exception) {
-                    lastError = e
                 }
             }
 
@@ -146,6 +156,7 @@ class ContinuousAudioEngine(
 
             audioRecord = openedRecord
             activeSampleRate = chosenRate
+            idleConsecutiveZeroFrames = 0
             streamRequested.set(true)
 
             val thread = Thread(
@@ -162,6 +173,9 @@ class ContinuousAudioEngine(
 
     suspend fun startSegment(outputFile: File, quality: AudioQualityPreset): Result<File> =
         withContext(Dispatchers.IO) {
+            if (isMicStreamOpen && idleConsecutiveZeroFrames >= 50) {
+                closeMicStreamSync()
+            }
             val streamResult = ensureMicStreamOpenSync(quality)
             if (streamResult.isFailure) {
                 return@withContext Result.failure(
@@ -170,6 +184,8 @@ class ContinuousAudioEngine(
             }
 
             try {
+                speechGain.reset()
+                idleConsecutiveZeroFrames = 0
                 val newSegment = SegmentEncoder(
                     outputFile = outputFile,
                     sampleRate = activeSampleRate,
@@ -229,6 +245,7 @@ class ContinuousAudioEngine(
         val thread = captureThread
         audioRecord = null
         captureThread = null
+        idleConsecutiveZeroFrames = 0
         normalizedAmplitude = 0f
 
         if (rec != null) {
@@ -257,9 +274,20 @@ class ContinuousAudioEngine(
                     var amp = 0f
                     synchronized(segmentLock) {
                         val seg = activeSegment
-                        if (seg != null && !paused) {
+                        if (seg == null) {
+                            var hasSignal = false
+                            for (idx in 0 until readCount) {
+                                if (pcmBytes[idx] != 0.toByte()) {
+                                    hasSignal = true
+                                    break
+                                }
+                            }
+                            idleConsecutiveZeroFrames = if (hasSignal) 0 else (idleConsecutiveZeroFrames + 1)
+                        } else if (!paused) {
+                            idleConsecutiveZeroFrames = 0
+                            val boostedPeak = speechGain.processInPlace(pcmBytes, readCount)
                             runCatching { seg.feedPcm(pcmBytes, readCount) }
-                            amp = computePeakNormalizedAmplitude(pcmBytes, readCount)
+                            amp = (boostedPeak / 32767f).coerceIn(0f, 1f)
                         }
                     }
                     normalizedAmplitude = amp
