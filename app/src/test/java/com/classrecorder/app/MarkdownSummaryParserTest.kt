@@ -102,4 +102,33 @@ class MarkdownSummaryParserTest {
         val mathBlock = blocks.last() as SummaryBlock.MathBlock
         assertTrue(mathBlock.spans.any { it.script == ScriptStyle.SUBSCRIPT && it.text.contains("x → 0") })
     }
+
+    @Test
+    fun parseBlocks_convertsPipeTablesWithBlankLinesIntoStructuredTableBlocks() {
+        val raw = """
+            1. 今日時間軸總覽
+            | 時間        | 課程 | 主要活動 |
+
+            |-------------|------|----------|
+
+            | 09:10 ~ 10:00 | Linux | 介紹 Linux、套件管理、安裝 SM Player。 |
+
+            | 10:10 ~ 11:00 | Linux | Linux 主機概念、Blender 5.3 下載與安裝。 |
+
+            | 15:50 ~ 16:40 | 數學 | 指數與對數、\(e^x\) 微分公式。 |
+        """.trimIndent()
+
+        val blocks = MarkdownSummaryParser.parseBlocks(raw)
+        val table = blocks.filterIsInstance<SummaryBlock.TableBlock>().single()
+        assertEquals(3, table.headers.size)
+        assertEquals(3, table.rows.size)
+        assertEquals("09:10 ~ 10:00", table.rows[0][0].joinToString("") { it.text })
+        assertEquals("Linux", table.rows[0][1].joinToString("") { it.text })
+
+        val preview = MarkdownSummaryParser.stripMarkdownForPreview(raw)
+        assertFalse(preview.contains("|---"))
+        assertFalse(preview.contains("| Linux |"))
+        assertTrue(preview.contains("▪ 09:10 ~ 10:00 Linux：介紹 Linux、套件管理、安裝 SM Player。"))
+        assertTrue(preview.contains("eˣ"))
+    }
 }

@@ -97,6 +97,7 @@ object TranscriptChunker {
     const val SUMMARY_SYSTEM_PROMPT =
         "你是親切且精準的大學課堂助教，一律使用台灣繁體中文回答。" +
             "請忠實依據課堂語音轉錄文字與學生補充筆記整理重點，不可憑空捏造未提及的考試或作業日期。" +
+            "手機直立閱讀版面較窄，請使用簡潔項目符號（`- `）條列整理，避免使用 `| --- |` 文字框線表格造成換行錯位。" +
             "數學式請以易讀排版撰寫，優先使用清晰純文字與 Unicode 數學符號（如 ≈、≤、≥、×、÷、√、∫、∑、lim、aˣ、x²、dy/dx），非必要請避免輸出過多反斜線語法（如 \\dfrac、\\text、\\( ... \\)）。"
 
     fun buildSingleClassSummaryPrompt(

@@ -19,6 +19,10 @@ sealed class SummaryBlock {
     data class BulletItem(val indentLevel: Int, val marker: String, val spans: List<InlineSpan>) : SummaryBlock()
     data class Paragraph(val spans: List<InlineSpan>) : SummaryBlock()
     data class MathBlock(val spans: List<InlineSpan>) : SummaryBlock()
+    data class TableBlock(
+        val headers: List<List<InlineSpan>>,
+        val rows: List<List<List<InlineSpan>>>
+    ) : SummaryBlock()
     data object Divider : SummaryBlock()
 }
 
@@ -43,6 +47,7 @@ object MarkdownSummaryParser {
     private val transcriptLineRegex = Regex("^\\[(\\d{2}:\\d{2}(?::\\d{2})?)\\]\\s*(.*)$")
 
     private val fullLineDisplayMathRegex = Regex("^\\s*(?:\\$\\$(.+)\\$\\$|\\\\\\[(.+)\\\\\\])\\s*$")
+    private val tableSeparatorRegex = Regex("^\\s*\\|?[\\s:|-]+\\|\\s*$|^\\s*\\|?\\s*:?-{2,}:?\\s*(?:\\|\\s*:?-{2,}:?\\s*)+\\|?\\s*$")
 
     private val inlineTokenRegex = Regex(
         "`([^`]+?)`" +
@@ -74,6 +79,16 @@ object MarkdownSummaryParser {
             if (trimmed.isEmpty()) {
                 idx++
                 continue
+            }
+
+            // Markdown tables (supporting "| a | b |" + "|---|---|" even with blank lines between rows)
+            if (startsTableBlock(lines, idx)) {
+                val (tableBlock, nextIdx) = consumeTableBlock(lines, idx)
+                if (tableBlock != null) {
+                    result.add(tableBlock)
+                    idx = nextIdx
+                    continue
+                }
             }
 
             // Multi-line display math blocks (`\[ ... \]` or `$$ ... $$`)
@@ -191,6 +206,116 @@ object MarkdownSummaryParser {
             idx++
         }
         return result
+    }
+
+    private fun isPipeRow(line: String): Boolean {
+        val t = line.trim()
+        if (t.isEmpty()) return false
+        return (t.startsWith("|") && t.count { it == '|' } >= 2) ||
+            isTableSeparatorRow(t)
+    }
+
+    private fun isTableSeparatorRow(line: String): Boolean {
+        val t = line.trim()
+        if (!t.contains('-')) return false
+        if (!t.contains('|')) return false
+        return tableSeparatorRegex.matches(t)
+    }
+
+    private fun startsTableBlock(lines: List<String>, idx: Int): Boolean {
+        val cur = lines[idx].trim()
+        if (isTableSeparatorRow(cur)) return true
+        val nextNonBlank = findNextNonBlankIndex(lines, idx + 1) ?: return false
+        val nextLine = lines[nextNonBlank]
+        if (cur.contains('|') && isTableSeparatorRow(nextLine)) return true
+        return isPipeRow(cur) && isPipeRow(nextLine)
+    }
+
+    private fun findNextNonBlankIndex(lines: List<String>, start: Int): Int? {
+        var k = start
+        while (k < lines.size) {
+            if (lines[k].trim().isNotEmpty()) return k
+            k++
+        }
+        return null
+    }
+
+    private fun consumeTableBlock(lines: List<String>, startIdx: Int): Pair<SummaryBlock.TableBlock?, Int> {
+        val rawRows = mutableListOf<String>()
+        var idx = startIdx
+        var lastConsumedIdx = startIdx
+
+        while (idx < lines.size) {
+            val t = lines[idx].trim()
+            if (t.isEmpty()) {
+                val next = findNextNonBlankIndex(lines, idx + 1)
+                if (next != null && isPipeRow(lines[next])) {
+                    idx = next
+                    continue
+                } else {
+                    break
+                }
+            }
+            if (!isPipeRow(t) && !isTableSeparatorRow(t)) {
+                break
+            }
+            rawRows.add(t)
+            idx++
+            lastConsumedIdx = idx
+        }
+
+        if (rawRows.size < 2) return null to startIdx
+
+        val separatorIdx = rawRows.indexOfFirst { isTableSeparatorRow(it) }
+        val headerCellsRaw: List<String>
+        val bodyRowsRaw: List<List<String>>
+
+        if (separatorIdx == 1) {
+            headerCellsRaw = splitTableCells(rawRows[0])
+            bodyRowsRaw = rawRows.drop(2)
+                .filterNot { isTableSeparatorRow(it) }
+                .map { splitTableCells(it) }
+        } else if (separatorIdx == 0) {
+            headerCellsRaw = emptyList()
+            bodyRowsRaw = rawRows.drop(1)
+                .filterNot { isTableSeparatorRow(it) }
+                .map { splitTableCells(it) }
+        } else {
+            val nonSep = rawRows.filterNot { isTableSeparatorRow(it) }.map { splitTableCells(it) }
+            if (nonSep.size < 2) return null to startIdx
+            headerCellsRaw = nonSep.first()
+            bodyRowsRaw = nonSep.drop(1)
+        }
+
+        val colCount = maxOf(
+            headerCellsRaw.size,
+            bodyRowsRaw.maxOfOrNull { it.size } ?: 0
+        )
+        if (colCount < 2) return null to startIdx
+
+        val parsedHeaders = if (headerCellsRaw.isNotEmpty()) {
+            List(colCount) { col -> parseInlineSpans(headerCellsRaw.getOrElse(col) { "" }) }
+        } else {
+            emptyList()
+        }
+        val parsedRows = bodyRowsRaw
+            .filter { row -> row.any { it.isNotBlank() } }
+            .map { row ->
+                List(colCount) { col -> parseInlineSpans(row.getOrElse(col) { "" }) }
+            }
+
+        if (parsedHeaders.isEmpty() && parsedRows.isEmpty()) {
+            return null to startIdx
+        }
+
+        return SummaryBlock.TableBlock(headers = parsedHeaders, rows = parsedRows) to lastConsumedIdx
+    }
+
+    private fun splitTableCells(row: String): List<String> {
+        var trimmed = row.trim()
+        if (trimmed.startsWith("|")) trimmed = trimmed.substring(1)
+        if (trimmed.endsWith("|")) trimmed = trimmed.substring(0, trimmed.length - 1)
+        return trimmed.split('|').map { it.trim() }
     }
 
     fun groupIntoSections(raw: String): List<SummarySection> {
@@ -319,8 +444,22 @@ object MarkdownSummaryParser {
                     LatexMathFormatter.formatSpansToReadablePlainText(block.spans)
                 is SummaryBlock.MathBlock ->
                     LatexMathFormatter.formatSpansToReadablePlainText(block.spans)
+                is SummaryBlock.TableBlock -> formatTableAsReadableText(block)
             }
         }.joinToString("\n").trim()
+    }
+
+    internal fun formatTableAsReadableText(table: SummaryBlock.TableBlock): String {
+        return table.rows.joinToString("\n") { row ->
+            val cellTexts = row.map { LatexMathFormatter.formatSpansToReadablePlainText(it).trim() }
+                .filter { it.isNotEmpty() }
+            when {
+                cellTexts.isEmpty() -> ""
+                cellTexts.size == 1 -> "▪ ${cellTexts[0]}"
+                cellTexts.size == 2 -> "▪ ${cellTexts[0]}：${cellTexts[1]}"
+                else -> "▪ ${cellTexts[0]} ${cellTexts[1]}：${cellTexts.drop(2).joinToString(" · ")}"
+            }
+        }.trim()
     }
 
     fun parseTranscriptSegments(raw: String): List<TranscriptSegment> {

@@ -250,9 +250,248 @@ private fun SectionBodyBlocks(
                         )
                     }
                 }
+                is SummaryBlock.TableBlock -> {
+                    ResponsiveTableView(
+                        table = block,
+                        accentColor = markerColor,
+                        bodyFontSize = bodyFontSize,
+                        bodyLineHeight = bodyLineHeight,
+                        boldColor = boldColor,
+                        codeBg = codeBg,
+                        codeFg = codeFg,
+                        mathFg = mathFg
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun ResponsiveTableView(
+    table: SummaryBlock.TableBlock,
+    accentColor: Color,
+    bodyFontSize: TextUnit,
+    bodyLineHeight: TextUnit,
+    boldColor: Color,
+    codeBg: Color,
+    codeFg: Color,
+    mathFg: Color
+) {
+    val colCount = maxOf(
+        table.headers.size,
+        table.rows.maxOfOrNull { it.size } ?: 0
+    )
+    if (colCount <= 0) return
+
+    val colWidths = remember(table) {
+        IntArray(colCount) { col ->
+            val headerLen = estimateDisplayWidthUnits(table.headers.getOrNull(col).orEmpty())
+            val maxCellLen = table.rows.maxOfOrNull { row ->
+                estimateDisplayWidthUnits(row.getOrNull(col).orEmpty())
+            } ?: 0
+            maxOf(headerLen, maxCellLen, 4)
+        }
+    }
+
+    val totalUnits = colWidths.sum()
+    val useGridLayout = (colCount <= 3 && totalUnits <= 38)
+
+    Surface(
+        shape = RectangleShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 2.dp)
+    ) {
+        if (useGridLayout) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (table.headers.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        for (c in 0 until colCount) {
+                            val cellSpans = table.headers.getOrNull(c).orEmpty()
+                            Text(
+                                text = buildSpanAnnotatedString(
+                                    spans = cellSpans,
+                                    baseFontSize = 13.sp,
+                                    boldColor = boldColor,
+                                    codeBg = codeBg,
+                                    codeFg = codeFg,
+                                    mathFg = mathFg
+                                ),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(colWidths[c].coerceIn(6, 26).toFloat())
+                            )
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+
+                table.rows.forEachIndexed { rowIdx, row ->
+                    if (rowIdx > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        for (c in 0 until colCount) {
+                            val cellSpans = row.getOrNull(c).orEmpty()
+                            Text(
+                                text = buildSpanAnnotatedString(
+                                    spans = cellSpans,
+                                    baseFontSize = 14.sp,
+                                    boldColor = boldColor,
+                                    codeBg = codeBg,
+                                    codeFg = codeFg,
+                                    mathFg = mathFg
+                                ),
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(colWidths[c].coerceIn(6, 26).toFloat())
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // Mobile-optimized structured row layout (e.g. [時間 | 課程 | 主要活動])
+            Column(modifier = Modifier.fillMaxWidth()) {
+                val longCols = (0 until colCount).filter { colWidths[it] > 22 }
+                val shortCols = (0 until colCount).filter { colWidths[it] <= 22 }
+
+                table.rows.forEachIndexed { rowIdx, row ->
+                    if (rowIdx > 0) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (rowIdx % 2 == 1) {
+                                    Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (shortCols.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val leadText = LatexMathFormatter.formatSpansToReadablePlainText(
+                                    row.getOrNull(shortCols.first()).orEmpty()
+                                ).trim()
+                                if (leadText.isNotEmpty()) {
+                                    Surface(
+                                        shape = RectangleShape,
+                                        color = MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = leadText,
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (shortCols.size > 1) {
+                                    val metaJoined = shortCols.drop(1)
+                                        .map { LatexMathFormatter.formatSpansToReadablePlainText(row.getOrNull(it).orEmpty()).trim() }
+                                        .filter { it.isNotEmpty() }
+                                        .joinToString(" · ")
+                                    if (metaJoined.isNotEmpty()) {
+                                        Text(
+                                            text = metaJoined,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = accentColor,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val detailCols = if (longCols.isNotEmpty()) {
+                            longCols
+                        } else {
+                            (0 until colCount).drop(shortCols.size.coerceAtMost(2))
+                        }
+
+                        detailCols.forEach { c ->
+                            val cellSpans = row.getOrNull(c).orEmpty()
+                            if (cellSpans.isNotEmpty()) {
+                                val headerLabel = table.headers.getOrNull(c)
+                                    ?.let { LatexMathFormatter.formatSpansToReadablePlainText(it).trim() }
+                                    .orEmpty()
+                                val showHeaderPrefix = detailCols.size > 1 && headerLabel.isNotEmpty()
+                                val finalAnnotated = if (showHeaderPrefix) {
+                                    buildAnnotatedString {
+                                        withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = boldColor)) {
+                                            append("$headerLabel：")
+                                        }
+                                        append(
+                                            buildSpanAnnotatedString(
+                                                spans = cellSpans,
+                                                baseFontSize = bodyFontSize,
+                                                boldColor = boldColor,
+                                                codeBg = codeBg,
+                                                codeFg = codeFg,
+                                                mathFg = mathFg
+                                            )
+                                        )
+                                    }
+                                } else {
+                                    buildSpanAnnotatedString(
+                                        spans = cellSpans,
+                                        baseFontSize = bodyFontSize,
+                                        boldColor = boldColor,
+                                        codeBg = codeBg,
+                                        codeFg = codeFg,
+                                        mathFg = mathFg
+                                    )
+                                }
+                                Text(
+                                    text = finalAnnotated,
+                                    fontSize = bodyFontSize,
+                                    lineHeight = bodyLineHeight,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun estimateDisplayWidthUnits(spans: List<InlineSpan>): Int {
+    val text = LatexMathFormatter.formatSpansToReadablePlainText(spans).trim()
+    var units = 0
+    for (ch in text) {
+        units += if (ch.code >= 0x2E80) 2 else 1
+    }
+    return units
 }
 
 private fun buildSpanAnnotatedString(
@@ -353,6 +592,9 @@ fun rememberCompactSummaryPreview(
                             withStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Medium)) {
                                 append(LatexMathFormatter.formatSpansToReadablePlainText(block.spans))
                             }
+                        }
+                        is SummaryBlock.TableBlock -> {
+                            append(MarkdownSummaryParser.formatTableAsReadableText(block))
                         }
                         SummaryBlock.Divider -> Unit
                     }
