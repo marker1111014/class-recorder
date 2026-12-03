@@ -96,7 +96,8 @@ object TranscriptChunker {
 
     const val SUMMARY_SYSTEM_PROMPT =
         "你是親切且精準的大學課堂助教，一律使用台灣繁體中文回答。" +
-            "請忠實依據課堂語音轉錄文字與學生補充筆記整理重點，不可憑空捏造未提及的考試或作業日期。"
+            "請忠實依據課堂語音轉錄文字與學生補充筆記整理重點，不可憑空捏造未提及的考試或作業日期。" +
+            "數學式請以易讀排版撰寫，優先使用清晰純文字與 Unicode 數學符號（如 ≈、≤、≥、×、÷、√、∫、∑、lim、aˣ、x²、dy/dx），非必要請避免輸出過多反斜線語法（如 \\dfrac、\\text、\\( ... \\)）。"
 
     fun buildSingleClassSummaryPrompt(
         courseTitle: String,
@@ -114,7 +115,7 @@ object TranscriptChunker {
             appendLine("- 學生標記待辦／作業：${homeworkNote.trim()}")
         }
         appendLine()
-        appendLine("請依下列結構整理（用簡潔項目 `- ` 條列重點，**粗體**僅加在項目關鍵詞且前後不要留空格）：")
+        appendLine("請依下列結構整理（用簡潔項目 `- ` 條列重點，**粗體**僅加在項目關鍵詞且前後不要留空格；數學式優先寫成易讀符號如 `eˣ`、`x²`、`dy/dx`、`≈`）：")
         appendLine("### 核心內容")
         appendLine("- **重點主題**：精簡說明核心概念（自動修正語音同音誤字）")
         appendLine()
@@ -152,7 +153,7 @@ object TranscriptChunker {
             appendLine("- 學生標記待辦／作業：${homeworkNote.trim()}")
         }
         appendLine()
-        appendLine("請依下列結構整理（用簡潔項目 `- ` 條列重點，**粗體**僅加在項目關鍵詞且前後不要留空格）：")
+        appendLine("請依下列結構整理（用簡潔項目 `- ` 條列重點，**粗體**僅加在項目關鍵詞且前後不要留空格；數學式優先寫成易讀符號如 `eˣ`、`x²`、`dy/dx`、`≈`）：")
         appendLine("### 核心內容")
         appendLine("- **重點主題**：完整合併分段重點，消除重複並保留重要概念")
         appendLine()

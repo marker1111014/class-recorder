@@ -70,4 +70,36 @@ class MarkdownSummaryParserTest {
         assertEquals(null, segments[1].timestamp)
         assertEquals("01:45", segments[2].timestamp)
     }
+
+    @Test
+    fun parseBlocks_convertsLatexInlineAndBlockMathFromScreenshotCleanly() {
+        val raw = """
+            ### 核心內容
+            - 介紹自然指數\(e\approx2.71828\)、\(e^x\)的導數仍是\(e^x\)，且\(e^x\)永不為0。
+            - 一般指數函數\(a^x\)的微分公式為\(\dfrac{d}{dx}a^x=a^x\ln a\)，若\(a=e\)則\(\ln a=1\)。
+            - 指數函數分為**第一類**\(a^x\)、**第二類**\((\text{常數})^{f(x)}\)、**第三類**\([f(x)]^{g(x)}\)。
+            - 乘積微分公式\((uv)'=u'v+uv'\)。
+            \[ \lim_{x \to 0} \frac{\sin x}{x} = 1 \]
+        """.trimIndent()
+
+        val preview = MarkdownSummaryParser.stripMarkdownForPreview(raw)
+        assertFalse(preview.contains("\\("))
+        assertFalse(preview.contains("\\dfrac"))
+        assertFalse(preview.contains("\\text"))
+        assertFalse(preview.contains("\\approx"))
+        assertFalse(preview.contains("\\["))
+
+        assertTrue(preview.contains("e ≈ 2.71828"))
+        assertTrue(preview.contains("eˣ"))
+        assertTrue(preview.contains("d/dx aˣ = aˣ ln a"))
+        assertTrue(preview.contains("a = e"))
+        assertTrue(preview.contains("ln a = 1"))
+        assertTrue(preview.contains("(常數)^(f(x))"))
+        assertTrue(preview.contains("[f(x)]^(g(x))"))
+        assertTrue(preview.contains("(uv)' = u'v + uv'"))
+
+        val blocks = MarkdownSummaryParser.parseBlocks(raw)
+        val mathBlock = blocks.last() as SummaryBlock.MathBlock
+        assertTrue(mathBlock.spans.any { it.script == ScriptStyle.SUBSCRIPT && it.text.contains("x → 0") })
+    }
 }

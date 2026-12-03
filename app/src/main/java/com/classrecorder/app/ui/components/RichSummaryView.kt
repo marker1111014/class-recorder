@@ -28,12 +28,15 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.classrecorder.app.domain.InlineSpan
+import com.classrecorder.app.domain.LatexMathFormatter
 import com.classrecorder.app.domain.MarkdownSummaryParser
+import com.classrecorder.app.domain.ScriptStyle
 import com.classrecorder.app.domain.SummaryBlock
 import com.classrecorder.app.domain.SummarySection
 import com.classrecorder.app.domain.TranscriptSegment
@@ -43,7 +46,7 @@ fun RichSummaryContent(
     rawText: String,
     modifier: Modifier = Modifier,
     bodyFontSize: TextUnit = 15.sp,
-    bodyLineHeight: TextUnit = 24.sp
+    bodyLineHeight: TextUnit = 25.sp
 ) {
     val sections = remember(rawText) { MarkdownSummaryParser.groupIntoSections(rawText) }
     if (sections.isEmpty()) return
@@ -151,8 +154,9 @@ private fun SectionBodyBlocks(
     val boldColor = MaterialTheme.colorScheme.onSurface
     val codeBg = MaterialTheme.colorScheme.surfaceVariant
     val codeFg = MaterialTheme.colorScheme.primary
+    val mathFg = MaterialTheme.colorScheme.primary
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         blocks.forEach { block ->
             when (block) {
                 is SummaryBlock.Divider -> {
@@ -160,7 +164,14 @@ private fun SectionBodyBlocks(
                 }
                 is SummaryBlock.Heading -> {
                     Text(
-                        text = buildSpanAnnotatedString(block.spans, boldColor, codeBg, codeFg),
+                        text = buildSpanAnnotatedString(
+                            spans = block.spans,
+                            baseFontSize = bodyFontSize,
+                            boldColor = boldColor,
+                            codeBg = codeBg,
+                            codeFg = codeFg,
+                            mathFg = mathFg
+                        ),
                         style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.SemiBold,
@@ -184,7 +195,14 @@ private fun SectionBodyBlocks(
                             modifier = Modifier.width(20.dp)
                         )
                         Text(
-                            text = buildSpanAnnotatedString(block.spans, boldColor, codeBg, codeFg),
+                            text = buildSpanAnnotatedString(
+                                spans = block.spans,
+                                baseFontSize = bodyFontSize,
+                                boldColor = boldColor,
+                                codeBg = codeBg,
+                                codeFg = codeFg,
+                                mathFg = mathFg
+                            ),
                             fontSize = bodyFontSize,
                             lineHeight = bodyLineHeight,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -194,11 +212,43 @@ private fun SectionBodyBlocks(
                 }
                 is SummaryBlock.Paragraph -> {
                     Text(
-                        text = buildSpanAnnotatedString(block.spans, boldColor, codeBg, codeFg),
+                        text = buildSpanAnnotatedString(
+                            spans = block.spans,
+                            baseFontSize = bodyFontSize,
+                            boldColor = boldColor,
+                            codeBg = codeBg,
+                            codeFg = codeFg,
+                            mathFg = mathFg
+                        ),
                         fontSize = bodyFontSize,
                         lineHeight = bodyLineHeight,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                }
+                is SummaryBlock.MathBlock -> {
+                    Surface(
+                        shape = RectangleShape,
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = buildSpanAnnotatedString(
+                                spans = block.spans,
+                                baseFontSize = (bodyFontSize.value + 1f).sp,
+                                boldColor = boldColor,
+                                codeBg = codeBg,
+                                codeFg = codeFg,
+                                mathFg = mathFg
+                            ),
+                            fontSize = (bodyFontSize.value + 1f).sp,
+                            lineHeight = (bodyLineHeight.value + 2f).sp,
+                            color = mathFg,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }
@@ -207,10 +257,13 @@ private fun SectionBodyBlocks(
 
 private fun buildSpanAnnotatedString(
     spans: List<InlineSpan>,
+    baseFontSize: TextUnit,
     boldColor: Color,
     codeBg: Color,
-    codeFg: Color
+    codeFg: Color,
+    mathFg: Color
 ): AnnotatedString = buildAnnotatedString {
+    val scriptFontSize = (baseFontSize.value * 0.72f).sp
     spans.forEach { span ->
         when {
             span.isCode -> {
@@ -223,6 +276,33 @@ private fun buildSpanAnnotatedString(
                     )
                 ) {
                     append(" ${span.text} ")
+                }
+            }
+            span.script != ScriptStyle.NONE -> {
+                val shift = if (span.script == ScriptStyle.SUPERSCRIPT) {
+                    BaselineShift.Superscript
+                } else {
+                    BaselineShift.Subscript
+                }
+                withStyle(
+                    SpanStyle(
+                        baselineShift = shift,
+                        fontSize = scriptFontSize,
+                        fontWeight = FontWeight.Medium,
+                        color = if (span.isMath) mathFg else boldColor
+                    )
+                ) {
+                    append(span.text)
+                }
+            }
+            span.isMath -> {
+                withStyle(
+                    SpanStyle(
+                        color = mathFg,
+                        fontWeight = if (span.isBold) FontWeight.Bold else FontWeight.Medium
+                    )
+                ) {
+                    append(span.text)
                 }
             }
             span.isBold -> {
@@ -264,31 +344,38 @@ fun rememberCompactSummaryPreview(
                             withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = accentColor)) {
                                 append("${block.marker} ")
                             }
-                            block.spans.forEach { span ->
-                                if (span.isBold) {
-                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                                        append(span.text)
-                                    }
-                                } else {
-                                    append(span.text)
-                                }
-                            }
+                            appendCompactSpans(block.spans, accentColor)
                         }
                         is SummaryBlock.Paragraph -> {
-                            block.spans.forEach { span ->
-                                if (span.isBold) {
-                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                                        append(span.text)
-                                    }
-                                } else {
-                                    append(span.text)
-                                }
+                            appendCompactSpans(block.spans, accentColor)
+                        }
+                        is SummaryBlock.MathBlock -> {
+                            withStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Medium)) {
+                                append(LatexMathFormatter.formatSpansToReadablePlainText(block.spans))
                             }
                         }
                         SummaryBlock.Divider -> Unit
                     }
                 }
             }
+        }
+    }
+}
+
+private fun AnnotatedString.Builder.appendCompactSpans(
+    spans: List<InlineSpan>,
+    accentColor: Color
+) {
+    spans.forEach { span ->
+        val display = when (span.script) {
+            ScriptStyle.NONE -> span.text
+            ScriptStyle.SUPERSCRIPT -> LatexMathFormatter.toUnicodeScriptOrFallback(span.text, isSuper = true)
+            ScriptStyle.SUBSCRIPT -> LatexMathFormatter.toUnicodeScriptOrFallback(span.text, isSuper = false)
+        }
+        when {
+            span.isBold -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(display) }
+            span.isMath -> withStyle(SpanStyle(color = accentColor, fontWeight = FontWeight.Medium)) { append(display) }
+            else -> append(display)
         }
     }
 }
