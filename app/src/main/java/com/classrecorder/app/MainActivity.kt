@@ -264,6 +264,12 @@ private fun ClassRecorderRoot(
                     text
                 )
             },
+            onExportTranscriptTxt = {
+                viewModel.exportSingleRecordingTranscriptToDownloads(editingNoteRecording)
+            },
+            onShareTranscriptTxt = {
+                viewModel.shareSingleRecordingTranscriptTxt(editingNoteRecording)
+            },
             onSaveNotes = { classNote, hwNote, aiSummary ->
                 viewModel.saveRecordingNotes(editingNoteRecording.id, classNote, hwNote, aiSummary)
             },
@@ -399,13 +405,16 @@ private fun ClassRecorderRoot(
 
     aiExportDateIso?.let { dateIso ->
         val dayGroup = uiState.dayGroups.firstOrNull { it.dateIso == dateIso }
-        val recordingsCount = dayGroup?.recordings?.count { it.status == com.classrecorder.app.data.db.RecordingStatus.COMPLETED }
-            ?: uiState.todayRecordings.count { it.dateIso == dateIso && it.status == com.classrecorder.app.data.db.RecordingStatus.COMPLETED }
+        val dayRecordings = dayGroup?.recordings
+            ?: uiState.todayRecordings.filter { it.dateIso == dateIso }
+        val recordingsCount = dayRecordings.count { it.status == com.classrecorder.app.data.db.RecordingStatus.COMPLETED }
+        val hasTranscripts = dayRecordings.any { it.transcriptText.isNotBlank() }
         val existingSummary = dayGroup?.summary ?: if (dateIso == uiState.todayDateIso) uiState.todaySummary else null
 
         AiExportSheet(
             dateIso = dateIso,
             recordingCount = recordingsCount,
+            hasTranscripts = hasTranscripts,
             initialSummaryTitle = existingSummary?.title ?: "",
             initialSummaryText = existingSummary?.summaryText ?: "",
             isAiDayBusy = dateIso in uiState.aiJobState.summarizingDates,
@@ -413,6 +422,8 @@ private fun ClassRecorderRoot(
             onGenerateDailyAiSummary = { viewModel.summarizeDay(dateIso) },
             onShareTextReport = { viewModel.shareDailyTextSummary(dateIso) },
             onCopyTextReport = { viewModel.copyMarkdownReportToClipboard(dateIso) },
+            onExportDailyTranscriptTxt = { viewModel.exportDailyTranscriptToDownloads(dateIso) },
+            onShareDailyTranscriptTxt = { viewModel.shareDailyTranscriptTxt(dateIso) },
             onCopyPrompt = { viewModel.copyAiPromptToClipboard(dateIso) },
             onShareAllAudioAndPrompt = { viewModel.shareAllAudioForDate(dateIso) },
             onShareZipBundle = { viewModel.shareDailyZipBundle(dateIso) },

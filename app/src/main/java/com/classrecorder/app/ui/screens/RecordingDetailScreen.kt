@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -85,6 +86,8 @@ fun RecordingDetailScreen(
     onRetranscribeAndSummarize: () -> Unit,
     onCopySummary: (String) -> Unit,
     onCopyTranscript: (String) -> Unit,
+    onExportTranscriptTxt: () -> Unit,
+    onShareTranscriptTxt: () -> Unit,
     onSaveNotes: (classNote: String, homeworkNote: String, aiSummary: String) -> Unit,
     snackbarHost: @Composable () -> Unit = {},
     bottomBar: @Composable () -> Unit = {}
@@ -219,6 +222,20 @@ fun RecordingDetailScreen(
                                         onClick = {
                                             showOverflowMenu = false
                                             onCopyTranscript(recording.transcriptText)
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("匯出逐字稿 (.txt)") },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onExportTranscriptTxt()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("分享逐字稿 (.txt)") },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            onShareTranscriptTxt()
                                         }
                                     )
                                 }
@@ -374,6 +391,7 @@ fun RecordingDetailScreen(
                     searchQuery = transcriptQuery,
                     onSearchQueryChange = { transcriptQuery = it },
                     onCopyTranscript = onCopyTranscript,
+                    onExportTranscriptTxt = onExportTranscriptTxt,
                     onRetranscribe = onRetranscribeAndSummarize
                 )
             }
@@ -550,6 +568,7 @@ private fun TranscriptReadTabContent(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     onCopyTranscript: (String) -> Unit,
+    onExportTranscriptTxt: () -> Unit,
     onRetranscribe: () -> Unit
 ) {
     if (recording.transcriptText.isBlank()) {
@@ -622,6 +641,9 @@ private fun TranscriptReadTabContent(
             }
             IconButton(onClick = { onCopyTranscript(recording.transcriptText) }) {
                 Icon(Icons.Rounded.ContentCopy, contentDescription = "複製逐字稿")
+            }
+            IconButton(onClick = onExportTranscriptTxt) {
+                Icon(Icons.Rounded.FileDownload, contentDescription = "匯出逐字稿 (.txt)")
             }
         }
 

@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 fun AiExportSheet(
     dateIso: String,
     recordingCount: Int,
+    hasTranscripts: Boolean = false,
     initialSummaryTitle: String,
     initialSummaryText: String,
     isAiDayBusy: Boolean = false,
@@ -52,6 +53,8 @@ fun AiExportSheet(
     onGenerateDailyAiSummary: () -> Unit = {},
     onShareTextReport: () -> Unit = {},
     onCopyTextReport: () -> Unit = {},
+    onExportDailyTranscriptTxt: () -> Unit = {},
+    onShareDailyTranscriptTxt: () -> Unit = {},
     onCopyPrompt: () -> Unit,
     onShareAllAudioAndPrompt: () -> Unit,
     onShareZipBundle: () -> Unit,
@@ -129,6 +132,28 @@ fun AiExportSheet(
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("複製報告")
+                }
+            }
+
+            if (hasTranscripts) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onExportDailyTranscriptTxt,
+                        modifier = Modifier.weight(1f),
+                        shape = RectangleShape
+                    ) {
+                        Text("匯出逐字稿 (.txt)")
+                    }
+                    OutlinedButton(
+                        onClick = onShareDailyTranscriptTxt,
+                        modifier = Modifier.weight(1f),
+                        shape = RectangleShape
+                    ) {
+                        Text("分享逐字稿 (.txt)")
+                    }
                 }
             }
 

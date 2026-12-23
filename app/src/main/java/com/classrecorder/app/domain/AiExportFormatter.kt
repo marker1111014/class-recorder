@@ -128,6 +128,39 @@ object AiExportFormatter {
         }
     }
 
+    fun buildSingleRecordingTranscriptText(
+        rec: RecordingEntity,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String = buildString {
+        val title = rec.courseName.ifBlank { rec.periodName }
+        val dayLabel = FilenameHelper.dayOfWeekLabel(rec.dayOfWeek)
+        val timeRange = formatRecordingTimeRange(rec, zoneId)
+        val duration = FilenameHelper.formatDuration(rec.durationMs)
+        appendLine("課程：$title（${rec.periodName}）")
+        appendLine("日期：${rec.dateIso}（$dayLabel）$timeRange")
+        appendLine("時長：$duration｜字數：${rec.transcriptText.length}")
+        appendLine("========================================")
+        appendLine()
+        append(rec.transcriptText.trim())
+        appendLine()
+    }
+
+    fun buildSingleRecordingTxtFilename(rec: RecordingEntity): String {
+        val title = rec.courseName.ifBlank { rec.periodName }
+        val safeTitle = FilenameHelper.sanitizeFilenamePart(title, maxLength = 32).ifEmpty { "課程" }
+        val periodPart = FilenameHelper.sanitizeFilenamePart(rec.periodName, maxLength = 12)
+        val prefix = if (rec.courseName.isNotBlank() && periodPart.isNotEmpty() && rec.courseName != rec.periodName) {
+            "${rec.dateIso}_${periodPart}_$safeTitle"
+        } else {
+            "${rec.dateIso}_$safeTitle"
+        }
+        return "${prefix}_逐字稿.txt"
+    }
+
+    fun buildDailyTranscriptsTxtFilename(dateIso: String): String {
+        return "各節逐字稿_${dateIso}.txt"
+    }
+
     fun formatRecordingTimeRange(
         rec: RecordingEntity,
         zoneId: ZoneId = ZoneId.systemDefault()

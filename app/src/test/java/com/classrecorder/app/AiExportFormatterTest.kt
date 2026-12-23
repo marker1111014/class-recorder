@@ -133,4 +133,40 @@ class AiExportFormatterTest {
             assertTrue(content.contains("歐姆定律"))
         }
     }
+
+    @Test
+    fun buildSingleRecordingTranscriptText_preservesFullLongTranscriptAndSanitizesFilename() {
+        val longBody = (1..2000).joinToString("\n") { idx ->
+            val min = (idx / 60).toString().padStart(2, '0')
+            val sec = (idx % 60).toString().padStart(2, '0')
+            "[$min:$sec] 第 $idx 段測試逐字稿內容，確保完整匯出不截斷。"
+        }
+        val rec = RecordingEntity(
+            id = 9,
+            dateIso = "2026-12-23",
+            dayOfWeek = 3,
+            periodId = 3L,
+            periodName = "第 3 節",
+            courseName = "資料結構/演算法:進階",
+            scheduledStartMinute = 610,
+            scheduledEndMinute = 660,
+            actualStartEpochMs = 1_000_000L,
+            durationMs = 3_000_000L,
+            filePath = "/tmp/p3.m4a",
+            fileName = "2026-12-23_P03.m4a",
+            status = RecordingStatus.COMPLETED,
+            transcriptText = longBody
+        )
+
+        val fileName = AiExportFormatter.buildSingleRecordingTxtFilename(rec)
+        assertTrue(fileName.endsWith("_逐字稿.txt"))
+        assertTrue(!fileName.contains('/'))
+        assertTrue(!fileName.contains(':'))
+
+        val txt = AiExportFormatter.buildSingleRecordingTranscriptText(rec)
+        assertTrue(txt.contains("資料結構/演算法:進階"))
+        assertTrue(txt.contains("第 1 段測試逐字稿內容"))
+        assertTrue(txt.contains("第 2000 段測試逐字稿內容"))
+        assertTrue(txt.length > longBody.length)
+    }
 }

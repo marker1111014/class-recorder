@@ -664,18 +664,95 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun copyTranscriptToClipboard(title: String, transcriptText: String) {
         if (transcriptText.isBlank()) return
+        val byteSize = transcriptText.toByteArray(Charsets.UTF_8).size
+        if (byteSize > 180_000) {
+            _snackbarMessages.tryEmit("逐字稿過長（${transcriptText.length} 字），請改用「匯出／分享 .txt」以免被剪貼簿截斷")
+            return
+        }
         val ctx = getApplication<Application>()
         val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("${title}_逐字稿", transcriptText))
-        _snackbarMessages.tryEmit("已複製「$title」逐字稿")
+        runCatching {
+            clipboard.setPrimaryClip(ClipData.newPlainText("${title}_逐字稿", transcriptText))
+        }.onSuccess {
+            if (transcriptText.length >= 6000) {
+                _snackbarMessages.tryEmit("已複製 ${transcriptText.length} 字（若貼上不完整，請改用 .txt 匯出）")
+            } else {
+                _snackbarMessages.tryEmit("已複製「$title」逐字稿（共 ${transcriptText.length} 字）")
+            }
+        }.onFailure {
+            _snackbarMessages.tryEmit("剪貼簿無法容納此長度逐字稿，請改用「匯出 .txt」")
+        }
     }
 
     fun copySummaryToClipboard(title: String, summaryText: String) {
         if (summaryText.isBlank()) return
         val ctx = getApplication<Application>()
         val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("${title}_重點整理", summaryText))
-        _snackbarMessages.tryEmit("已複製「$title」重點整理")
+        runCatching {
+            clipboard.setPrimaryClip(ClipData.newPlainText("${title}_重點整理", summaryText))
+        }.onSuccess {
+            _snackbarMessages.tryEmit("已複製「$title」重點整理")
+        }.onFailure {
+            _snackbarMessages.tryEmit("複製失敗，內容可能過長")
+        }
+    }
+
+    fun shareSingleRecordingTranscriptTxt(recording: RecordingEntity) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val txtFile = repository.createSingleRecordingTranscriptFile(recording)
+            if (txtFile == null || !txtFile.exists()) {
+                _snackbarMessages.tryEmit("此錄音尚未產生逐字稿")
+                return@launch
+            }
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", txtFile)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, txtFile.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            _shareIntentEvents.tryEmit(Intent.createChooser(intent, "分享逐字稿 (.txt)"))
+        }
+    }
+
+    fun exportSingleRecordingTranscriptToDownloads(recording: RecordingEntity) {
+        viewModelScope.launch {
+            val result = repository.exportSingleRecordingTranscriptToDownloads(recording)
+            result.fold(
+                onSuccess = { msg -> _snackbarMessages.tryEmit(msg) },
+                onFailure = { err -> _snackbarMessages.tryEmit(err.localizedMessage ?: "匯出逐字稿失敗") }
+            )
+        }
+    }
+
+    fun shareDailyTranscriptTxt(dateIso: String) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val txtFile = repository.createDailyTranscriptFile(dateIso)
+            if (txtFile == null || !txtFile.exists()) {
+                _snackbarMessages.tryEmit("這天尚未有可分享的逐字稿")
+                return@launch
+            }
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", txtFile)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, txtFile.name)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            _shareIntentEvents.tryEmit(Intent.createChooser(intent, "分享 $dateIso 完整逐字稿 (.txt)"))
+        }
+    }
+
+    fun exportDailyTranscriptToDownloads(dateIso: String) {
+        viewModelScope.launch {
+            val result = repository.exportDailyTranscriptToDownloads(dateIso)
+            result.fold(
+                onSuccess = { msg -> _snackbarMessages.tryEmit(msg) },
+                onFailure = { err -> _snackbarMessages.tryEmit(err.localizedMessage ?: "匯出逐字稿失敗") }
+            )
+        }
     }
 
     private suspend fun syncScheduleWithServiceAndAlarms() {

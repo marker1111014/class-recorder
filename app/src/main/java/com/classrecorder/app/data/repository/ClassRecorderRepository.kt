@@ -411,6 +411,85 @@ class ClassRecorderRepository(
         resolver.update(uri, values, null, null)
     }
 
+    suspend fun createSingleRecordingTranscriptFile(recording: RecordingEntity): File? =
+        withContext(Dispatchers.IO) {
+            if (recording.transcriptText.isBlank()) return@withContext null
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val fileName = AiExportFormatter.buildSingleRecordingTxtFilename(recording)
+            val txtFile = File(exportDir, fileName)
+            val content = AiExportFormatter.buildSingleRecordingTranscriptText(recording)
+            txtFile.writeText(content, Charsets.UTF_8)
+            txtFile
+        }
+
+    suspend fun exportSingleRecordingTranscriptToDownloads(recording: RecordingEntity): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (recording.transcriptText.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("此錄音尚未產生逐字稿"))
+            }
+            val fileName = AiExportFormatter.buildSingleRecordingTxtFilename(recording)
+            val content = AiExportFormatter.buildSingleRecordingTranscriptText(recording)
+            saveTextFileToDownloads(recording.dateIso, fileName, content)
+        }
+
+    suspend fun createDailyTranscriptFile(dateIso: String): File? =
+        withContext(Dispatchers.IO) {
+            val recordings = recordingDao.getByDate(dateIso)
+            val dayOfWeek = LocalDate.parse(dateIso).dayOfWeek.value
+            val transcriptsText = AiExportFormatter.buildDailyTranscriptsText(dateIso, dayOfWeek, recordings)
+            if (transcriptsText.isBlank()) return@withContext null
+
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val fileName = AiExportFormatter.buildDailyTranscriptsTxtFilename(dateIso)
+            val txtFile = File(exportDir, fileName)
+            txtFile.writeText(transcriptsText, Charsets.UTF_8)
+            txtFile
+        }
+
+    suspend fun exportDailyTranscriptToDownloads(dateIso: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            val recordings = recordingDao.getByDate(dateIso)
+            val dayOfWeek = LocalDate.parse(dateIso).dayOfWeek.value
+            val transcriptsText = AiExportFormatter.buildDailyTranscriptsText(dateIso, dayOfWeek, recordings)
+            if (transcriptsText.isBlank()) {
+                return@withContext Result.failure(IllegalStateException("這天尚未有可匯出的逐字稿"))
+            }
+            val fileName = AiExportFormatter.buildDailyTranscriptsTxtFilename(dateIso)
+            saveTextFileToDownloads(dateIso, fileName, transcriptsText)
+        }
+
+    private fun saveTextFileToDownloads(
+        dateIso: String,
+        fileName: String,
+        content: String
+    ): Result<String> = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            val relativeFolder = "${Environment.DIRECTORY_DOWNLOADS}/ClassRecorder/$dateIso"
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                put(MediaStore.Downloads.RELATIVE_PATH, relativeFolder)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("無法建立下載檔案")
+            resolver.openOutputStream(uri)?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+            } ?: throw IllegalStateException("無法寫入下載檔案")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            "已匯出至「下載 / ClassRecorder / $dateIso / $fileName」"
+        } else {
+            val targetDir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS), "ClassRecorder/$dateIso")
+            targetDir.mkdirs()
+            val outFile = File(targetDir, fileName)
+            outFile.writeText(content, Charsets.UTF_8)
+            "已匯出至 ${outFile.absolutePath}"
+        }
+    }
+
     suspend fun updateSettingsScheduleEnabled(enabled: Boolean) = preferences.setScheduleEnabled(enabled)
     suspend fun updateKeepArmedOvernight(keep: Boolean) = preferences.setKeepArmedOvernight(keep)
     suspend fun updateKeepMicWarmBetweenClasses(keep: Boolean) = preferences.setKeepMicWarmBetweenClasses(keep)
